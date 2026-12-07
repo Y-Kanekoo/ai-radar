@@ -1,16 +1,16 @@
 # ai-radar
 
-> AI/LLM news aggregator with public RSS feed, local MCP server, and Discord webhook.
+> AI/LLM news aggregator with public RSS and Atom feeds, a local MCP server, and Discord webhooks.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Python](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/)
 
-**ai-radar** collects articles, papers, and product releases from 26 configured AI/LLM
-sources (English + Japanese) and serves them through three channels:
+**ai-radar** collects articles, papers, and product releases from 26 enabled AI/LLM
+sources in English and Japanese. There are three ways to access the results.
 
-1. **Public RSS feed** — hosted on GitHub Pages
-2. **Local MCP server** — query the corpus from Claude Desktop / Claude Code
-3. **Discord webhook (7-channel)** — push notifications per category
+1. **Public RSS and Atom feeds** on GitHub Pages. The main feeds are `feed.xml` and `feed.atom`, with Atom feeds at `tags/<tag>.xml`. Entries include the title, a short excerpt, the original link, and attribution.
+2. **Local MCP server** for querying a local SQLite database over stdio from Claude Desktop or Claude Code.
+3. **Discord webhooks** for five article categories and two categories for benchmark and GitHub Trending changes. Each category uses its own webhook or the shared fallback when configured.
 
 A sibling project of [qa-radar](https://github.com/Y-Kanekoo/qa-radar), built from
 the same `crawler / publisher / tagger / summarizer` core but configured for AI/LLM
@@ -20,13 +20,14 @@ For the Japanese readme, see [README.ja.md](README.ja.md).
 
 ## Status
 
-🚧 Under active development (Phases 0–4a and 5 implemented — DB schema v6; Phase 6 stage 1 adopted; Phase 4.5 pending. Launched 2026-05-13).
+Phases 0 through 4a and Phase 5 are implemented. The current database schema is v6.
+Phase 4.5 is pending, and Phase 6 has reached stage 1.
 
 | Phase | Scope | Status |
 |-------|-------|--------|
 | 0. Foundation | Clone + 11 RSS sources + 12 AI tags + tests green + 1ch Discord | ✅ |
-| 0.5. Scrapers | +9 sources (HTML scraper layer for Anthropic / HF Papers / Cursor etc.) | ✅ |
-| 1. Dedup 5-layer + 7-channel Discord | URL/Levenshtein/body_hash/thread/cluster + category webhooks | ✅ |
+| 0.5. Scrapers | 9 sources added (8 HTML scrapers and 1 Atom feed) | ✅ |
+| 1. Dedup 5-layer + Discord routing | URL/Levenshtein/body_hash/thread/cluster + category webhook resolution | ✅ |
 | 2. Trust-tier + hype-filter + LLM fallback | Source tier scoring, hype detection, MCP-based tagging | ✅ |
 | 3. Benchmarks + GitHub Trending | LMArena + MTEB + GitHub Trending (scraping) + DB v5 snapshots | ✅ |
 | 3.5. Benchmark expansion | BigCodeBench + AlpacaEval added. Open LLM v2 / HELM deferred. | ✅ |
@@ -43,9 +44,10 @@ Before publishing to PyPI, the direct git dependency must be replaced (PyPI reje
 
 ## Sources (26 total, Phases 0 + 0.5 + 5)
 
-26 enabled sources: 18 RSS/Atom direct + 8 HTML scrapers. The six Phase 5 feeds
-were checked with curl (HTTP 200), parsed as RSS/Atom, and reviewed against
-robots.txt and published terms on 2026-10-31. The original 20 sources retain their
+The 26 enabled sources in `config/sources.yaml` comprise 18 direct RSS/Atom feeds
+and 8 HTML scrapers. The five benchmark and GitHub Trending fetchers are registered
+separately. On 2026-10-31 the six Phase 5 feeds returned HTTP 200, parsed as RSS/Atom,
+and were reviewed against robots.txt and published terms. The original 20 sources retain their
 2026-05-13 verification date. `fetch_kind: rss` includes Atom and RSS 1.0 (RDF).
 
 | Category | Sources |
@@ -61,10 +63,10 @@ robots.txt and published terms on 2026-10-31. The original 20 sources retain the
 | **JP (RSS/Atom)** | Stockmark, Zenn LLM, Zenn 生成AI, Qiita LLM, Qiita 生成AI, Hatena Bookmark AI |
 | **JP (scraper)** | ELYZA News |
 
-The Cognitive Revolution uses the existing `newsletter` category and Tier 3,
-including its Discord webhook. Episodes retain their page URL when available;
-otherwise their audio enclosure URL is used as the reference. Audio is never
-downloaded or republished. Zenn and Qiita use Tier 4, and Hatena uses Tier 5.
+The Cognitive Revolution uses the existing `newsletter` category and Tier 3.
+Qualifying episodes use the newsletter webhook or the shared fallback. Episodes
+link to their page URL when available and fall back to their audio enclosure URL.
+Audio is never downloaded or republished. Zenn and Qiita use Tier 4, and Hatena uses Tier 5.
 Overlapping topic/tag feeds use the existing cross-source deduplication.
 
 See [config/sources.yaml](config/sources.yaml) for feed URLs, fetch limits,
@@ -89,16 +91,18 @@ score = source_tier_score(tier) × time_decay(category, age) × user_interest
 
 | Tier | Source kind | Score weight |
 |---|---|---|
-| 1 | Official (Anthropic, arXiv, Google Research) | 1.0 |
-| 2 | Peer-reviewed (arxiv preprints, MIT TR) | 0.8 |
+| 1 | Examples include Anthropic and Google Research | 1.0 |
+| 2 | Examples include arXiv cs.LG | 0.8 |
 | 3 | Curation (TLDR AI, Ben's Bites, Latent Space) | 0.7 |
 | 4 | Personal blog (Substack, Medium, HN) | 0.5 |
 | 5 | SNS / aggregators / auto-translation | 0.3 |
 
-<!-- TODO(autonomous): 既存のTier表はarXivをTier 1・査読系と誤記している。実設定はTier 2・査読状態unknown。旧Phase番号（pyproject.toml等）とdocs/sources.mdの旧QA一覧も別途同期する。 -->
+Tier controls delivery priority. Peer-review status is recorded separately as provenance.
 
-Time decay λ per category: `release=0.5` (half-life 1.4d), `benchmark=0.3` (2.3d),
-`paper=0.05` (14d), `tutorial=0.01` (70d). Delivery threshold = 0.5.
+<!-- TODO(autonomous): pyproject.toml などの旧 Phase 番号、docs/sources.md の旧 QA 一覧、RSS と Pages に残る QA 向けの表示文言を別途同期する。 -->
+
+Time decay λ for article categories is `0.5` for `release`, `0.05` for `paper`,
+`0.4` for `newsletter` and `tool`, and `0.3` for `jp`. The delivery threshold is `0.5`.
 
 Articles below threshold are marked as notified (skipped from re-evaluation).
 
@@ -123,8 +127,7 @@ Use it from Claude Desktop / Code to manually request tag suggestions:
 from the 12 AI taxonomy.
 ```
 
-ai-radar does **not** call any LLM API — Claude (yours) does the reasoning within
-the Pro/Max subscription.
+For this workflow, your MCP client uses Claude to suggest tags from the returned articles.
 
 ## Dedup 5-layer (Phase 1)
 
@@ -144,27 +147,30 @@ Threshold defaults are tunable per call. DB stores `normalized_url`, `thread_id`
 
 ## Discord 7-channel webhook (Phase 1)
 
-`scripts/notify_discord.py` dispatches articles per `source.category`. Configure
-one webhook URL per channel via env var, or use a single `DISCORD_WEBHOOK_URL`
-as fallback for all categories.
+`scripts/notify_discord.py` routes eligible articles by `source.category`.
+`scripts/track_benchmarks.py` routes benchmark and Trending snapshot changes.
+The seven categories with current data sources can share a webhook or target separate channels.
 
-| Env var | Channel example | Categories |
+| Env var | Channel example | Content |
 |---|---|---|
-| `AI_RADAR_DISCORD_WEBHOOK_RELEASE` | `#ai-radar-release` | Anthropic, OpenAI, HF Blog, Google Research, MS AI, Sakana, BFL, Luma, Kimi, Midjourney |
+| `AI_RADAR_DISCORD_WEBHOOK_RELEASE` | `#ai-radar-release` | Anthropic, HF Blog, Google Research, MS AI, Sakana, BFL, Luma, Kimi, Midjourney |
 | `AI_RADAR_DISCORD_WEBHOOK_PAPER` | `#ai-radar-paper` | arXiv cs.LG, HF Papers, AI2 |
 | `AI_RADAR_DISCORD_WEBHOOK_NEWSLETTER` | `#ai-radar-newsletter` | TLDR AI, Ben's Bites, Latent Space, The Cognitive Revolution |
 | `AI_RADAR_DISCORD_WEBHOOK_TOOL` | `#ai-radar-tool` | Windsurf, Replit, Cursor |
 | `AI_RADAR_DISCORD_WEBHOOK_JP` | `#ai-radar-jp` | Stockmark, ELYZA, Zenn, Qiita, Hatena |
 | `AI_RADAR_DISCORD_WEBHOOK_BENCHMARK` | `#ai-radar-benchmark` | Benchmark diffs from `scripts/track_benchmarks.py` (LMArena, MTEB, BigCodeBench, AlpacaEval; Phase 3 / 3.5) |
 | `AI_RADAR_DISCORD_WEBHOOK_TREND` | `#ai-radar-trend` | GitHub Trending diffs from `scripts/track_benchmarks.py` (Phase 3) |
-| `AI_RADAR_DISCORD_WEBHOOK_PODCAST` | `#ai-radar-podcast` | reserved; The Cognitive Revolution uses `newsletter` |
+| `AI_RADAR_DISCORD_WEBHOOK_PODCAST` | `#ai-radar-podcast` | Reserved. The Cognitive Revolution uses `newsletter`. |
 | `DISCORD_WEBHOOK_URL` | (legacy / fallback) | any category without a specific webhook |
 
 Resolution order: per-category env > `DISCORD_WEBHOOK_URL` fallback > skip.
-Each category has an independent notification record (`channel=discord_<category>`),
-so the same article is delivered only once per category.
+The article notifier uses `channel=discord_<category>` to exclude articles it has
+already recorded for that category.
 
-Configure these as **GitHub Actions secrets**: the article categories for `crawl.yml`, and `..._BENCHMARK` / `..._TREND` for `benchmarks.yml`.
+For local runs, set the corresponding environment variables. For GitHub Actions,
+use repository secrets with the same names. Set the five article category secrets
+for `crawl.yml` and the benchmark and trend secrets for `benchmarks.yml`.
+Both workflows accept `DISCORD_WEBHOOK_URL` as a fallback.
 
 Notification outcomes (Issue #8): category and aggregate results appear in logs and
 `GITHUB_STEP_SUMMARY`. `unconfigured` is an intentional skip (exit 0), distinct from
@@ -188,7 +194,6 @@ snapshot publication can cause duplicates on retry: delivery is not transactiona
 with Discord, and this change does not add an outbox/ledger. `--dry-run` previews all
 categories without webhook configuration, uses an in-memory copy of the DB with the same schema migrations as normal execution,
 and neither sends HTTP requests nor writes notification/suppression history to the DB.
-Local stub tests do not establish real credentials or actual Discord reachability.
 
 ## Benchmark snapshots (Phase 3)
 
@@ -231,13 +236,11 @@ Phase 4a wires the Discord reactions feedback loop *infrastructure*:
 3. Aggregated `reactions(emoji, user_count, collected_at)` rows are stored in
    the v6 `reactions` table for later scoring use.
 
-The scoring layer (`crawler/scoring.user_interest_for`) has the data path wired
-but **returns the default 1.0** until Phase 4.5, when a Beta posterior over
-`user_interest_for(slug)` is applied to `should_deliver`. Reaction data needs
-2–4 weeks of accumulation before the posterior is meaningful.
+The scoring layer (`crawler/scoring.user_interest_for`) currently returns `1.0`.
+Using reactions to adjust delivery scores is planned for Phase 4.5.
 
-The Bot token must have **Read Messages / View Channels** permission in the 7
-ai-radar channels. Webhooks alone cannot read reactions (write-only).
+The Bot user needs access to read message history in the article channels whose
+reactions it collects. The collector uses Discord IDs stored with article notifications.
 
 > ⚠️ `?wait=true` makes Discord block until the message is delivered (~1–2s per
 > request) instead of fire-and-forget (~50ms). If `notify_discord.py` hits
@@ -245,7 +248,7 @@ ai-radar channels. Webhooks alone cannot read reactions (write-only).
 
 ## MCP server usage
 
-The local MCP server exposes 6 tools you can call from Claude Desktop / Claude Code:
+The local MCP server exposes six tools by default.
 
 - `search_articles(query, tags?, date_from?, date_to?, limit, offset)` — full-text search via SQLite FTS5+BM25
 - `list_recent(days, source?, tag?, limit)` — recent articles
@@ -254,21 +257,35 @@ The local MCP server exposes 6 tools you can call from Claude Desktop / Claude C
 - `list_tags(min_count, limit)` — tag occurrence counts
 - `get_untagged_articles(days, limit)` — Phase 2 LLM-fallback helper (untagged articles for manual classification)
 
-Register it in your MCP client config (`claude_desktop_config.json` or `.mcp.json`):
+From a checkout with dependencies installed, register it in your MCP client config
+(`claude_desktop_config.json` or `.mcp.json`). The server needs an existing
+SQLite database. Use a crawled database or the `articles.db` snapshot from GitHub Releases.
 
 ```json
 {
   "mcpServers": {
     "ai-radar": {
       "command": "uv",
-      "args": ["--directory", "/path/to/ai-radar", "run", "python", "-m", "ai_radar"]
+      "args": ["--directory", "/path/to/ai-radar", "run", "--locked", "python", "-m", "ai_radar"]
     }
   }
 }
 ```
 
-DB path resolution order: `AI_RADAR_DB_PATH` env var > repo-local
-`data/articles.db` > `~/Library/Caches/ai-radar/articles.db` (macOS).
+The server checks `AI_RADAR_DB_PATH` first, then `data/articles.db` in the checkout,
+then the platform's ai-radar cache directory (`~/Library/Caches/ai-radar/articles.db` on macOS).
+
+## Delivery verification
+
+| Feature | Local verification | Production checks |
+|---|---|---|
+| RSS / Atom | Generate and inspect the main and tag feeds from a fixture database. | Live feed availability on GitHub Pages. |
+| MCP | Start the stdio server with a fixture database and query it. | Connection from the user's Claude Desktop or Claude Code installation. |
+| Discord | Exercise webhook resolution, notification results, and retry behavior with stubs. Use `--dry-run` to preview article delivery locally. | Webhook credentials and receipt at each configured destination. |
+
+Production checks require a separate run against the deployed services. A
+successful crawl workflow can include skipped or empty notifications. The
+notification step summary reports the outcome and counts by category.
 
 ## Development setup
 
@@ -287,10 +304,10 @@ uv run --locked python -m ai_radar
 
 ## Subscription-only policy
 
-This project does **not** call LLM APIs. Summaries are computed interactively
-via MCP from Claude Desktop / Claude Code (within Claude Pro/Max subscription).
-The optional `[ai]` extra is left disabled by default and kept for backward
-compatibility with qa-radar's `summarize_article` MCP tool.
+The default setup requires no LLM API key. You can ask Claude Desktop or Claude
+Code to summarize article data returned by MCP within your subscription.
+The legacy `summarize_article` tool is registered only when both the optional
+`[ai]` extra and `ANTHROPIC_API_KEY` are available. That tool calls the Anthropic API.
 
 ## License
 
