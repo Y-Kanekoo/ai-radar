@@ -5,12 +5,12 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Python](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/)
 
-**ai-radar** collects articles, papers, and product releases from 26 configured AI/LLM
+**ai-radar** collects articles, papers, and product releases from 26 enabled AI/LLM
 sources (English + Japanese) and serves them through three channels:
 
 1. **Public RSS feed** — hosted on GitHub Pages
 2. **Local MCP server** — query the corpus from Claude Desktop / Claude Code
-3. **Discord webhook (7-channel)** — push notifications per category
+3. **Discord webhook** — push notifications per category
 
 A sibling project of [qa-radar](https://github.com/Y-Kanekoo/qa-radar), built from
 the same `crawler / publisher / tagger / summarizer` core but configured for AI/LLM
@@ -26,7 +26,7 @@ For the Japanese readme, see [README.ja.md](README.ja.md).
 |-------|-------|--------|
 | 0. Foundation | Clone + 11 RSS sources + 12 AI tags + tests green + 1ch Discord | ✅ |
 | 0.5. Scrapers | +9 sources (HTML scraper layer for Anthropic / HF Papers / Cursor etc.) | ✅ |
-| 1. Dedup 5-layer + 7-channel Discord | URL/Levenshtein/body_hash/thread/cluster + category webhooks | ✅ |
+| 1. Dedup 5-layer + category webhooks | URL/`SequenceMatcher`/body_hash/thread/cluster + category webhooks | ✅ |
 | 2. Trust-tier + hype-filter + LLM fallback | Source tier scoring, hype detection, MCP-based tagging | ✅ |
 | 3. Benchmarks + GitHub Trending | LMArena + MTEB + GitHub Trending (scraping) + DB v5 snapshots | ✅ |
 | 3.5. Benchmark expansion | BigCodeBench + AlpacaEval added. Open LLM v2 / HELM deferred. | ✅ |
@@ -87,15 +87,16 @@ score = source_tier_score(tier) × time_decay(category, age) × user_interest
         × (1 - hype_penalty if is_hype else 1.0)
 ```
 
-| Tier | Source kind | Score weight |
+| Tier | Examples | Score weight |
 |---|---|---|
-| 1 | Official (Anthropic, arXiv, Google Research) | 1.0 |
-| 2 | Peer-reviewed (arxiv preprints, MIT TR) | 0.8 |
-| 3 | Curation (TLDR AI, Ben's Bites, Latent Space) | 0.7 |
-| 4 | Personal blog (Substack, Medium, HN) | 0.5 |
-| 5 | SNS / aggregators / auto-translation | 0.3 |
+| 1 | Anthropic, Google Research | 1.0 |
+| 2 | arXiv cs.LG, Kimi Blog | 0.8 |
+| 3 | TLDR AI, Ben's Bites, Latent Space | 0.7 |
+| 4 | Zenn, Qiita | 0.5 |
+| 5 | Hatena Bookmark AI | 0.3 |
 
-<!-- TODO(autonomous): 既存のTier表はarXivをTier 1・査読系と誤記している。実設定はTier 2・査読状態unknown。旧Phase番号（pyproject.toml等）とdocs/sources.mdの旧QA一覧も別途同期する。 -->
+Tier controls delivery priority. The arXiv cs.LG configuration records the
+source as a preprint repository with `review_status: unknown`.
 
 Time decay λ per category: `release=0.5` (half-life 1.4d), `benchmark=0.3` (2.3d),
 `paper=0.05` (14d), `tutorial=0.01` (70d). Delivery threshold = 0.5.
@@ -123,8 +124,8 @@ Use it from Claude Desktop / Code to manually request tag suggestions:
 from the 12 AI taxonomy.
 ```
 
-ai-radar does **not** call any LLM API — Claude (yours) does the reasoning within
-the Pro/Max subscription.
+Claude Desktop or Claude Code generates these suggestions from the MCP tool results.
+See [MCP and optional API summarization](#mcp-and-optional-api-summarization) for the separate summary tool.
 
 ## Dedup 5-layer (Phase 1)
 
@@ -142,15 +143,19 @@ insertion. Layers 1–3 reject duplicates; layers 4–5 assign clustering IDs.
 Threshold defaults are tunable per call. DB stores `normalized_url`, `thread_id`,
 `cluster_id` columns added in schema v3 (auto-migrated from v2).
 
-## Discord 7-channel webhook (Phase 1)
+## Discord webhooks by category (Phase 1)
 
 `scripts/notify_discord.py` dispatches articles per `source.category`. Configure
 one webhook URL per channel via env var, or use a single `DISCORD_WEBHOOK_URL`
 as fallback for all categories.
 
+The 5 article notification categories are `release`, `paper`, `newsletter`, `tool`, and `jp`.
+The benchmark job handles `benchmark` and `trend`. The `podcast` webhook setting
+is reserved, and The Cognitive Revolution uses `newsletter`.
+
 | Env var | Channel example | Categories |
 |---|---|---|
-| `AI_RADAR_DISCORD_WEBHOOK_RELEASE` | `#ai-radar-release` | Anthropic, OpenAI, HF Blog, Google Research, MS AI, Sakana, BFL, Luma, Kimi, Midjourney |
+| `AI_RADAR_DISCORD_WEBHOOK_RELEASE` | `#ai-radar-release` | Anthropic, HF Blog, Google Research, MS AI, Sakana, BFL, Luma, Kimi, Midjourney |
 | `AI_RADAR_DISCORD_WEBHOOK_PAPER` | `#ai-radar-paper` | arXiv cs.LG, HF Papers, AI2 |
 | `AI_RADAR_DISCORD_WEBHOOK_NEWSLETTER` | `#ai-radar-newsletter` | TLDR AI, Ben's Bites, Latent Space, The Cognitive Revolution |
 | `AI_RADAR_DISCORD_WEBHOOK_TOOL` | `#ai-radar-tool` | Windsurf, Replit, Cursor |
@@ -236,8 +241,8 @@ but **returns the default 1.0** until Phase 4.5, when a Beta posterior over
 `user_interest_for(slug)` is applied to `should_deliver`. Reaction data needs
 2–4 weeks of accumulation before the posterior is meaningful.
 
-The Bot token must have **Read Messages / View Channels** permission in the 7
-ai-radar channels. Webhooks alone cannot read reactions (write-only).
+The Bot token must have **Read Messages / View Channels** permission in the channels
+it reads. Webhooks alone cannot read reactions (write-only).
 
 > ⚠️ `?wait=true` makes Discord block until the message is delivered (~1–2s per
 > request) instead of fire-and-forget (~50ms). If `notify_discord.py` hits
@@ -245,7 +250,7 @@ ai-radar channels. Webhooks alone cannot read reactions (write-only).
 
 ## MCP server usage
 
-The local MCP server exposes 6 tools you can call from Claude Desktop / Claude Code:
+The local MCP server exposes 6 tools by default that you can call from Claude Desktop / Claude Code:
 
 - `search_articles(query, tags?, date_from?, date_to?, limit, offset)` — full-text search via SQLite FTS5+BM25
 - `list_recent(days, source?, tag?, limit)` — recent articles
@@ -285,12 +290,14 @@ uv run --locked ruff check .
 uv run --locked python -m ai_radar
 ```
 
-## Subscription-only policy
+## MCP and optional API summarization
 
-This project does **not** call LLM APIs. Summaries are computed interactively
-via MCP from Claude Desktop / Claude Code (within Claude Pro/Max subscription).
-The optional `[ai]` extra is left disabled by default and kept for backward
-compatibility with qa-radar's `summarize_article` MCP tool.
+By default, ai-radar's MCP tools query the local database. Claude Desktop or Claude Code
+can use the results to generate summaries or suggest tags interactively.
+
+For qa-radar compatibility, the server also registers `summarize_article` at startup
+when the `anthropic` SDK (available via the optional `[ai]` extra) is installed and
+`ANTHROPIC_API_KEY` is set. Calling this optional tool sends article text to the Anthropic API.
 
 ## License
 

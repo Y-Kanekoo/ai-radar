@@ -11,7 +11,7 @@ development-hub のテスト標準（https://github.com/Y-Kanekoo/development-hu
 | api | `uv run --locked pytest tests/api`（外部通信は `fake_server` で代替） |
 | e2e | `npx playwright test --grep @smoke`（UI がある場合） |
 
-まとめて実行: `./scripts/check.sh`、またはコミット後に `local-ci run .`（段階の絞り込み: `--stage static,unit`）。
+コミット後に `local-ci run .` でまとめて実行できます。static と unit に絞る場合は `local-ci run . --stage static,unit` を使います。
 
 ## カバレッジ
 
