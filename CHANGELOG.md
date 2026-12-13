@@ -6,6 +6,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Phase 5 追加 — Meta AI / Muse 公式一次情報ソース（2026-12-13）
+
+#### Added
+
+- Meta Newsroom AI フィード（`meta-ai-news`、`category: release`、Tier 1）および
+  Muse Gadget SDK Releases Atom フィード（`muse-gadget-sdk-releases`、`category: tool`、Tier 1）
+  の公式一次情報 2 本を追加。全 28 ソース（RSS/Atom 20 + scraper 8）。
+- `config/tag_rules.yaml` の `source_tags` に `meta-ai-news: [release]` と
+  `muse-gadget-sdk-releases: [release, tool]` を追記。
+- `config/sources.yaml` コメントおよび `docs/sources.md` に採用根拠と、
+  `muse.ai/blog`・`ai.meta.com/blog/`・`research.meta.ai/blog/`・`dev.meta.ai/`・
+  `about.fb.com/ja/news/` の除外理由（`robots.txt` 自動収集禁止・公式フィード不在・HTML リダイレクト）を明記。
+- 合成 RSS 2.0 / Atom 1.0 フィクスチャによるオフライン単体テスト（設定ロード・パース・
+  DB 保存・重複排除・タグ付与・除外サイト回帰ガード）を追加。
+
 ### Phase 6 — radar-core 第1段階の利用開始（2026-11-01）
 
 #### Added

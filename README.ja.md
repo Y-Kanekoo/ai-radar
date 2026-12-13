@@ -6,7 +6,7 @@
 [![Python](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/)
 
 **ai-radar** は AI / LLM 領域の公式リリース、論文、ニュースレター、製品アップデートを
-26 の有効なソース（英語 + 日本語）から自動収集し、以下 3 形式で配信します:
+28 の有効なソース（英語 + 日本語）から自動収集し、以下 3 形式で配信します:
 
 1. **公開 RSS フィード** — GitHub Pages でホスト
 2. **ローカル MCP サーバー** — Claude Desktop / Claude Code から自然言語で問い合わせ
@@ -41,21 +41,22 @@ import 時の Webhook URL マスクは、意図したセキュリティ強化と
 実装の詳細は [重複排除の5層](README.md#dedup-5-layer-phase-1) と
 [カテゴリ別 webhook](README.md#discord-webhooks-by-category-phase-1) を参照してください。
 
-## 集約ソース（26 ソース、Phase 0 + 0.5 + 5）
+## 集約ソース（28 ソース、Phase 0 + 0.5 + 5）
 
-全26ソースが有効（RSS/Atom 18 + HTML scraper 8）。Phase 5 の追加6本は
-2026-10-31 に curl で HTTP 200、RSS/Atomのパース、robots.txt と公開規約を確認。
+全28ソースが有効（RSS/Atom 20 + HTML scraper 8）。Phase 5 の日本語・Podcast 追加6本は
+2026-10-31 に、Meta AI / Muse 公式一次情報2本（`meta-ai-news`・`muse-gadget-sdk-releases`）は
+2026-12-13 に curl で HTTP 200、RSS/Atom のパース、robots.txt と公開規約を確認。
 既存20本の確認日は2026-05-13のままです。`fetch_kind: rss` はAtom・RSS 1.0（RDF）を含みます。
 
 | カテゴリ | ソース |
 |---|---|
-| **公式リリース（RSS）** | Hugging Face Blog, Google Research Blog, Microsoft AI News, Midjourney Updates, Sakana AI |
+| **公式リリース（RSS）** | Hugging Face Blog, Google Research Blog, Microsoft AI News, Midjourney Updates, Sakana AI, Meta AI News |
 | **公式リリース（scraper）** | Anthropic News, Kimi Blog (Moonshot), Luma AI News, Black Forest Labs |
 | **論文（RSS）** | arXiv cs.LG |
 | **論文（scraper）** | Hugging Face Papers (Daily), Allen AI Blog |
 | **ニュースレター（RSS）** | TLDR AI, Ben's Bites, Latent Space |
 | **ポッドキャスト（RSS、category: newsletter）** | The Cognitive Revolution |
-| **ツール / Code Editor（RSS）** | Windsurf, Replit |
+| **ツール / Code Editor（RSS）** | Windsurf, Replit, Muse Gadget SDK Releases |
 | **ツール / Code Editor（scraper）** | Cursor |
 | **日本語（RSS/Atom）** | Stockmark, Zenn LLM, Zenn 生成AI, Qiita LLM, Qiita 生成AI, はてなブックマーク AI |
 | **日本語（scraper）** | ELYZA News |
@@ -65,7 +66,8 @@ Discord webhook に配信します。記事リンクのないエピソードは�
 使います。音声の取得・再配信は行いません。Zenn・Qiita はTier 4、はてブはTier 5です。
 トピック・タグの重複記事には既存のソース横断重複排除が適用されます。
 
-URL・取得間隔・確認日・利用条件は [config/sources.yaml](config/sources.yaml) を参照。
+URL・取得間隔・確認日・利用条件は [config/sources.yaml](config/sources.yaml)、
+採用根拠と除外サイトは [docs/sources.md](docs/sources.md) を参照。
 
 ## AI 12タグ
 

@@ -5,7 +5,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Python](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/)
 
-**ai-radar** collects articles, papers, and product releases from 26 enabled AI/LLM
+**ai-radar** collects articles, papers, and product releases from 28 enabled AI/LLM
 sources (English + Japanese) and serves them through three channels:
 
 1. **Public RSS feed** — hosted on GitHub Pages
@@ -41,22 +41,23 @@ radar-core masks Discord webhook URLs in httpx/httpcore logs at import time — 
 See the [staged adoption notes (Japanese)](docs/radar-core.md) for differences and next-stage candidates.
 Before publishing to PyPI, the direct git dependency must be replaced (PyPI rejects direct URL dependencies).
 
-## Sources (26 total, Phases 0 + 0.5 + 5)
+## Sources (28 total, Phases 0 + 0.5 + 5)
 
-26 enabled sources: 18 RSS/Atom direct + 8 HTML scrapers. The six Phase 5 feeds
+28 enabled sources: 20 RSS/Atom direct + 8 HTML scrapers. The six Phase 5 JP/Podcast feeds
 were checked with curl (HTTP 200), parsed as RSS/Atom, and reviewed against
-robots.txt and published terms on 2026-10-31. The original 20 sources retain their
+robots.txt and published terms on 2026-10-31; the two Meta AI / Muse official feeds
+(`meta-ai-news` and `muse-gadget-sdk-releases`) were verified on 2026-12-13. The original 20 sources retain their
 2026-05-13 verification date. `fetch_kind: rss` includes Atom and RSS 1.0 (RDF).
 
 | Category | Sources |
 |---|---|
-| **Release (RSS)** | Hugging Face Blog, Google Research Blog, Microsoft AI News, Midjourney Updates, Sakana AI |
+| **Release (RSS)** | Hugging Face Blog, Google Research Blog, Microsoft AI News, Midjourney Updates, Sakana AI, Meta AI News |
 | **Release (scraper)** | Anthropic News, Kimi Blog (Moonshot), Luma AI News, Black Forest Labs |
 | **Paper (RSS)** | arXiv cs.LG |
 | **Paper (scraper)** | Hugging Face Papers (Daily), Allen AI Blog |
 | **Newsletter (RSS)** | TLDR AI, Ben's Bites, Latent Space |
 | **Podcast (RSS, category: newsletter)** | The Cognitive Revolution |
-| **Tool / Code Editor (RSS)** | Windsurf, Replit |
+| **Tool / Code Editor (RSS)** | Windsurf, Replit, Muse Gadget SDK Releases |
 | **Tool / Code Editor (scraper)** | Cursor |
 | **JP (RSS/Atom)** | Stockmark, Zenn LLM, Zenn 生成AI, Qiita LLM, Qiita 生成AI, Hatena Bookmark AI |
 | **JP (scraper)** | ELYZA News |
@@ -68,7 +69,8 @@ downloaded or republished. Zenn and Qiita use Tier 4, and Hatena uses Tier 5.
 Overlapping topic/tag feeds use the existing cross-source deduplication.
 
 See [config/sources.yaml](config/sources.yaml) for feed URLs, fetch limits,
-verification dates, and license notes.
+verification dates, and license notes, and [docs/sources.md](docs/sources.md) for
+selection rationale and excluded sites.
 
 ## Tags (12 AI-specific)
 
@@ -155,10 +157,10 @@ is reserved, and The Cognitive Revolution uses `newsletter`.
 
 | Env var | Channel example | Categories |
 |---|---|---|
-| `AI_RADAR_DISCORD_WEBHOOK_RELEASE` | `#ai-radar-release` | Anthropic, HF Blog, Google Research, MS AI, Sakana, BFL, Luma, Kimi, Midjourney |
+| `AI_RADAR_DISCORD_WEBHOOK_RELEASE` | `#ai-radar-release` | Anthropic, HF Blog, Google Research, MS AI, Sakana, BFL, Luma, Kimi, Midjourney, Meta AI News |
 | `AI_RADAR_DISCORD_WEBHOOK_PAPER` | `#ai-radar-paper` | arXiv cs.LG, HF Papers, AI2 |
 | `AI_RADAR_DISCORD_WEBHOOK_NEWSLETTER` | `#ai-radar-newsletter` | TLDR AI, Ben's Bites, Latent Space, The Cognitive Revolution |
-| `AI_RADAR_DISCORD_WEBHOOK_TOOL` | `#ai-radar-tool` | Windsurf, Replit, Cursor |
+| `AI_RADAR_DISCORD_WEBHOOK_TOOL` | `#ai-radar-tool` | Windsurf, Replit, Cursor, Muse Gadget SDK Releases |
 | `AI_RADAR_DISCORD_WEBHOOK_JP` | `#ai-radar-jp` | Stockmark, ELYZA, Zenn, Qiita, Hatena |
 | `AI_RADAR_DISCORD_WEBHOOK_BENCHMARK` | `#ai-radar-benchmark` | Benchmark diffs from `scripts/track_benchmarks.py` (LMArena, MTEB, BigCodeBench, AlpacaEval; Phase 3 / 3.5) |
 | `AI_RADAR_DISCORD_WEBHOOK_TREND` | `#ai-radar-trend` | GitHub Trending diffs from `scripts/track_benchmarks.py` (Phase 3) |

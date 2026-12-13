@@ -351,3 +351,6 @@ source_tags:
   kimi-blog: [release, llm]
   luma-news: [release, multimodal]
   bfl-news: [release, multimodal]
+  # Phase 5 追加 (Meta AI / Muse 公式一次情報)
+  meta-ai-news: [release]
+  muse-gadget-sdk-releases: [release, tool]
