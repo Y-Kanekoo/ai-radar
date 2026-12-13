@@ -1,4 +1,4 @@
-# ai-radar ソースリスト（Phase 5、26本、RSS/Atom 18 + scraper 8、全件有効）
+# ai-radar ソースリスト（Phase 5、28本、RSS/Atom 20 + scraper 8、全件有効）
 #
 # スキーマ:
 #   slug:       一意ID (snake_case 推奨、DB の sources.slug に保存)
@@ -23,13 +23,24 @@
 #     max_items_per_fetch:    1回の取得で読む上限
 #   license_note:             利用規約上の集約可否についてのメモ
 #
-# 確認日: 2026-10-31。Phase 5 追加6本は curl で HTTP 200 + RSS/Atom パースを確認。
+# 確認日: 2026-10-31 (Phase 5 日本語5本 + Podcast 1本) / 2026-12-13 (Meta AI / Muse 公式2本)。
+# 各追加ソースは curl で HTTP 200 + RSS/Atom パースを確認。
 # 各配信ホストの robots.txt と公開利用規約を確認（詳細は各 license_note）。
 # 既存20本のURL確認日は 2026-05-13 (WebFetch + curl、DOM 構造解析)。今回の再確認対象外。
 # Sakana AI は Phase 0 検証時に見落としていた `feed.xml` (Atom) が利用可能なので RSS 経路.
 # Anthropic / HF Papers / Cursor / ELYZA / AI2 / Kimi / Luma / BFL は fetch_kind: scraper
 # (per-source HTML parser を `src/ai_radar/crawler/scrapers/{slug}.py` に実装).
 # OpenAI は 403 ロックアウトのため Phase 1 で Wayback Machine 経由実装を予定.
+#
+# 調査のうえ除外した Meta / Muse 関連サイト（詳細は docs/sources.md を参照）:
+# - https://muse.ai/blog : robots.txt で許可なき自動データ収集を明示禁止
+#   (Meta Automated Data Collection Terms)。カスタムスクレイパーも実装しない。
+# - https://ai.meta.com/blog/ : robots.txt で許可なき自動データ収集を明示禁止
+#   (site_scraping_tos_terms.php)。カスタムスクレイパーも実装しない。
+# - https://research.meta.ai/blog/ : 公式 RSS/Atom フィード不在のため除外。
+# - https://dev.meta.ai/ : 公式 RSS/Atom フィード不在のため除外。
+# - https://about.fb.com/ja/news/ : /ja/feed/ が www.meta.com/ja-jp/about/ の HTML へ
+#   リダイレクトされ有効な日本語 RSS/Atom を返さないため除外。
 
 version: 1
 
@@ -409,3 +420,43 @@ sources:
       第4.2条はプラットフォームの自動抽出を禁止、第5.1条は配信者の権利を留保。
       番組公式が案内する公開RSSのみを取得し、転載許諾とは解釈しない。
       タイトル・短い番組紹介・出所リンクのみ扱い、音声の取得・再配信はしない。
+
+  # ============================================================
+  # Phase 5 追加 (2): Meta AI / Muse 公式一次情報 RSS/Atom
+  # ============================================================
+
+  - slug: meta-ai-news
+    name: Meta AI News (Meta Newsroom)
+    feed_url: https://about.fb.com/news/tag/ai/feed/
+    site_url: https://about.fb.com/news/tag/ai/
+    language: en
+    category: release
+    tier: 1
+    enabled: true
+    fetch_kind: rss
+    fetch_policy: { min_interval_seconds: 21600, max_items_per_fetch: 20 }
+    license_note: >-
+      2026-12-13 curl HTTP 200・RSS 2.0確認。
+      https://about.fb.com/news/tag/ai/ の HTML に alternate RSS として公式公開。
+      https://about.fb.com/robots.txt は User-agent: * で当該フィードを禁止していない。
+      https://www.facebook.com/terms.php 等の公開規約の下、公式RSSのタイトル・短い抜粋・
+      出所リンクのみを扱い、全文再配信はしない。
+
+  - slug: muse-gadget-sdk-releases
+    name: Muse Gadget SDK Releases
+    feed_url: https://github.com/facebookincubator/muse-gadget-sdk/releases.atom
+    site_url: https://github.com/facebookincubator/muse-gadget-sdk/releases
+    language: en
+    category: tool
+    tier: 1
+    enabled: true
+    fetch_kind: rss
+    fetch_policy: { min_interval_seconds: 43200, max_items_per_fetch: 20 }
+    license_note: >-
+      2026-12-13 https://gadgets.muse.ai/ からの公式リンク先リポジトリ（Apache-2.0）で
+      curl HTTP 200・Atom 1.0確認。リリース HTML の <link rel="alternate" type="application/atom+xml">
+      として公式公開されている購読用 Atom フィード。
+      https://github.com/robots.txt は検索エンジンの XML インデックス除外目的で
+      User-agent: * 配下に Disallow: /*.atom$ を含むが、現行の Python 標準 urllib.robotparser
+      では許可扱いとなる（将来 RFC 9309 準拠パーサ導入時は REST API 移行等を再検討）。
+      タイトル・短い抜粋・出所リンクのみを扱い、全文再配信はしない。

@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- 実フィードの構造を再現した合成データ。第三者の記事本文は含めない。 -->
+<feed xmlns="http://www.w3.org/2005/Atom" xmlns:media="http://search.yahoo.com/mrss/" xml:lang="en-US">
+  <id>tag:github.com,2008:https://github.com/facebookincubator/muse-gadget-sdk/releases</id>
+  <link type="text/html" rel="alternate" href="https://github.com/facebookincubator/muse-gadget-sdk/releases"/>
+  <link type="application/atom+xml" rel="self" href="https://github.com/facebookincubator/muse-gadget-sdk/releases.atom"/>
+  <title>Release notes from muse-gadget-sdk</title>
+  <updated>2026-12-13T09:00:00Z</updated>
+  <entry>
+    <id>tag:github.com,2008:Repository/999999/v0.1.0-test</id>
+    <updated>2026-12-13T09:00:00Z</updated>
+    <link rel="alternate" type="text/html" href="https://github.com/facebookincubator/muse-gadget-sdk/releases/tag/v0.1.0-test"/>
+    <title>Synthetic Muse Gadget SDK Preview Release</title>
+    <content type="html">&lt;p&gt;Synthetic SDK release notes for offline parser and crawl verification.&lt;/p&gt;</content>
+    <author>
+      <name>test-maintainer</name>
+    </author>
+  </entry>
+</feed>

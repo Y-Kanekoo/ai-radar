@@ -75,6 +75,25 @@ uv run pytest tests/cli/test_source_provenance_cli.py
 現行のソースと有効状態は [`config/sources.yaml`](../config/sources.yaml) に記載しています。
 カテゴリ別の一覧は [日本語 README](../README.ja.md) の「集約ソース」を参照してください。
 
+## Meta AI / Muse 公式一次情報ソースの採用根拠（2026-12-13 確認）
+
+| slug | フィード URL | 形式 | 採用根拠と robots.txt / 規約上の留意点 |
+|---|---|---|---|
+| `meta-ai-news` | `https://about.fb.com/news/tag/ai/feed/` | RSS 2.0 | `https://about.fb.com/news/tag/ai/` の HTML に `<link rel="alternate" type="application/rss+xml">` で公式公開。`curl` で HTTP 200・RSS 2.0 を確認。`https://about.fb.com/robots.txt` は `User-agent: *` で当該フィードを禁止していない。タイトル・短い抜粋・出所リンクのみ扱う。 |
+| `muse-gadget-sdk-releases` | `https://github.com/facebookincubator/muse-gadget-sdk/releases.atom` | Atom 1.0 | `https://gadgets.muse.ai/` から公式にリンクされる `facebookincubator/muse-gadget-sdk`（Apache-2.0）のリリース HTML に `<link rel="alternate" type="application/atom+xml">` で公式公開。`curl` で HTTP 200・Atom 1.0 を確認。`https://github.com/robots.txt` は検索エンジンの XML インデックス除外目的で `User-agent: *` 配下に `Disallow: /*.atom$` を含むが、現行の Python 標準 `urllib.robotparser` では許可扱いとなる（将来 RFC 9309 準拠パーサを導入する場合は GitHub Releases REST API への移行等を再検討する）。タイトル・短い抜粋・出所リンクのみ扱う。 |
+
+## 調査のうえ登録対象外としたソース（除外理由）
+
+以下の Meta / Muse 関連一次情報ページは、2026-12-13 の調査結果に基づき登録対象外としています。特に `robots.txt` で許可なき自動データ収集が禁止されているドメインに対しては、カスタムスクレイパーも実装しません。
+
+| 対象 URL | 除外理由 |
+|---|---|
+| `https://muse.ai/blog` | `https://muse.ai/robots.txt` で許可なき自動データ収集を明示禁止（Meta Automated Data Collection Terms: `https://www.facebook.com/legal/automated_data_collection_terms`）。カスタムスクレイパー不可。 |
+| `https://ai.meta.com/blog/` | `https://ai.meta.com/robots.txt` で許可なき自動データ収集を明示禁止（`http://www.facebook.com/apps/site_scraping_tos_terms.php`）。カスタムスクレイパー不可。 |
+| `https://research.meta.ai/blog/` | 公式 RSS/Atom フィード不在のため除外。 |
+| `https://dev.meta.ai/` | 公式 RSS/Atom フィード不在のため除外。 |
+| `https://about.fb.com/ja/news/` | `https://about.fb.com/ja/feed/` が `https://www.meta.com/ja-jp/about/` の HTML へリダイレクトされ、有効な日本語 RSS/Atom フィードを提供していないため除外。 |
+
 ## 明示的にブロックしているソース
 
 | ドメイン | 理由 |
