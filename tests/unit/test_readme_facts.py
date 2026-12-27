@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
 from collections import Counter
 from pathlib import Path
@@ -24,14 +25,7 @@ from scripts.notify_discord import KNOWN_CATEGORIES
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 LEGACY_QA_SLUGS = {"playwright-releases", "google-testing-blog", "arxiv-cs-se"}
-DEFAULT_MCP_TOOLS = (
-    "search_articles",
-    "list_recent",
-    "get_article",
-    "list_sources",
-    "list_tags",
-    "get_untagged_articles",
-)
+OPT_IN_MCP_TOOLS = {"summarize_article"}
 
 
 @pytest.fixture(params=["README.md", "README.ja.md"])
@@ -236,12 +230,29 @@ def test_benchmark_fetchers_documented(readme: str) -> None:
 
 
 def test_mcp_default_tools_documented(readme: str) -> None:
-    """MCP サーバーの既定 6 ツールが英日 README の双方に明記されている."""
-    for tool_name in DEFAULT_MCP_TOOLS:
-        assert hasattr(server, tool_name)
-        assert callable(getattr(server, tool_name))
-        assert f"`{tool_name}(" in readme, f"MCP ツール `{tool_name}` が README に見つかりません"
-    assert re.search(r"(?:exposes 6 tools by default|既定で 6 つのツールを公開)", readme)
+    """server.mcp に登録された既定ツール集合と件数が英日 README の記載と完全一致する."""
+    registered_tools = {
+        tool.name for tool in asyncio.run(server.mcp.list_tools())
+    } - OPT_IN_MCP_TOOLS
+    assert registered_tools, "server.mcp に既定ツールが登録されていません"
+
+    section_match = re.search(
+        r"^## (?:MCP server usage|MCP サーバーの利用)\n(?P<body>.*?)(?=^## |\Z)",
+        readme,
+        re.MULTILINE | re.DOTALL,
+    )
+    assert section_match is not None, "MCP サーバー節が見つかりません"
+    section = section_match.group("body")
+
+    count_match = re.search(
+        r"(?:exposes (\d+) tools by default|既定で (\d+) つのツールを公開)", section
+    )
+    assert count_match is not None, "MCP 既定ツール数の記載が見つかりません"
+    documented_count = int(next(g for g in count_match.groups() if g is not None))
+    assert documented_count == len(registered_tools)
+
+    documented_tools = re.findall(r"^- `([a-z0-9_]+)\(", section, re.MULTILINE)
+    assert Counter(documented_tools) == Counter(registered_tools)
 
 
 def test_scoring_time_decay_and_threshold_documented(readme: str) -> None:

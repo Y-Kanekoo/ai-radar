@@ -297,6 +297,8 @@ def test_notify_cli_score_filtered_and_sent_outcomes(
     """score_filtered と sent が正しく分類され、未配信スコア未満が送信されない."""
     for name in (*[CATEGORY_ENV_PREFIX + c.upper() for c in nd.KNOWN_CATEGORIES], FALLBACK_ENV):
         monkeypatch.delenv(name, raising=False)
+    summary_file = tmp_path / "step_summary.md"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary_file))
 
     db_path = tmp_path / "notify_states.db"
     conn = init_db(db_path)

@@ -273,6 +273,7 @@ sources:
         FALLBACK_ENV,
     ):
         monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "step_summary.md"))
 
     # 4a. --dry-run は未設定でも成功し、DB と HTTP に副作用なし
     db_before_dry_run = db_path.read_bytes()

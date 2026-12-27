@@ -244,7 +244,7 @@ but **returns the default 1.0** until Phase 4.5, when a Beta posterior over
 `user_interest_for(slug)` is applied to `should_deliver`. Reaction data needs
 2–4 weeks of accumulation before the posterior is meaningful.
 
-The Bot token must have **Read Messages / View Channels** permission in the channels
+The Bot token must have **View Channels / Read Message History** permissions in the channels
 it reads. Webhooks alone cannot read reactions (write-only).
 
 > ⚠️ `?wait=true` makes Discord block until the message is delivered (~1–2s per

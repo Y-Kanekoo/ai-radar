@@ -316,6 +316,7 @@ def test_fixture_crawl_dedup_and_publishers_end_to_end(
         FALLBACK_ENV,
     ):
         monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "step_summary.md"))
 
     monkeypatch.setenv(f"{CATEGORY_ENV_PREFIX}RELEASE", "https://example.invalid/wh/release")
     monkeypatch.setenv(f"{CATEGORY_ENV_PREFIX}TOOL", "https://example.invalid/wh/tool")
