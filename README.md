@@ -25,14 +25,14 @@ For the Japanese readme, see [README.ja.md](README.ja.md).
 | Phase | Scope | Status |
 |-------|-------|--------|
 | 0. Foundation | Clone + 11 RSS sources + 12 AI tags + tests green + 1ch Discord | ✅ |
-| 0.5. Scrapers | +9 sources (HTML scraper layer for Anthropic / HF Papers / Cursor etc.) | ✅ |
+| 0.5. Scrapers | +9 sources (1 Atom + 8 HTML scrapers: Sakana AI, Anthropic, HF Papers, Cursor, ELYZA, AI2, Kimi, Luma, BFL) | ✅ |
 | 1. Dedup 5-layer + category webhooks | URL/`SequenceMatcher`/body_hash/thread/cluster + category webhooks | ✅ |
 | 2. Trust-tier + hype-filter + LLM fallback | Source tier scoring, hype detection, MCP-based tagging | ✅ |
 | 3. Benchmarks + GitHub Trending | LMArena + MTEB + GitHub Trending (scraping) + DB v5 snapshots | ✅ |
 | 3.5. Benchmark expansion | BigCodeBench + AlpacaEval added. Open LLM v2 / HELM deferred. | ✅ |
 | 4a. Reaction collector | Discord message_id capture + Bot API reaction collector + DB v6 `reactions` table (scoring hook is a no-op returning 1.0) | ✅ |
 | 4.5. Personalization | Bayesian (Beta posterior) recommendation from reactions, A/B test, dynamic Trending keywords | ⏳ |
-| 5. JP sources + Podcast | Zenn / Qiita / Hatena / Cognitive Revolution | ✅ |
+| 5. JP sources + Podcast + Meta AI / Muse | +8 sources (Zenn / Qiita / Hatena / Cognitive Revolution + Meta AI News / Muse Gadget SDK) | ✅ |
 | 6. Core extraction | Extracted [radar-core](https://github.com/Y-Kanekoo/radar-core) v0.1.0; stage 1 uses its normalization and fetch/parse data types | 🚧 |
 
 The shared library `radar-core` is pinned to the v0.1.0 tag (and its commit in the lockfile).
@@ -100,8 +100,9 @@ score = source_tier_score(tier) × time_decay(category, age) × user_interest
 Tier controls delivery priority. The arXiv cs.LG configuration records the
 source as a preprint repository with `review_status: unknown`.
 
-Time decay λ per category: `release=0.5` (half-life 1.4d), `benchmark=0.3` (2.3d),
-`paper=0.05` (14d), `tutorial=0.01` (70d). Delivery threshold = 0.5.
+Time decay λ per category (`src/ai_radar/crawler/scoring.py`): `release=0.5` (~1.4d half-life),
+`newsletter=0.4` / `tool=0.4` / `trend=0.4` (~1.7d), `benchmark=0.3` / `jp=0.3` (~2.3d),
+`podcast=0.2` (~3.5d), `paper=0.05` (~13.9d), default `0.3`. Delivery threshold = `0.5`.
 
 Articles below threshold are marked as notified (skipped from re-evaluation).
 
@@ -276,6 +277,27 @@ Register it in your MCP client config (`claude_desktop_config.json` or `.mcp.jso
 
 DB path resolution order: `AI_RADAR_DB_PATH` env var > repo-local
 `data/articles.db` > `~/Library/Caches/ai-radar/articles.db` (macOS).
+
+## Verification scope (verified offline vs. unverified)
+
+All default automated checks run **completely offline** with zero paid API calls and zero real Discord posts.
+The table below distinguishes what is verified in this repository from what remains unverified (or stub-only):
+
+| Component / Channel | Verified offline | Unverified / requires live acceptance |
+|---|---|---|
+| **Source config, schema & docs** | Unit tests validate `config/sources.yaml` (28 enabled sources: 20 RSS/Atom + 8 HTML scrapers), `config/tag_rules.yaml` (12 AI tags), `config/blocked.yaml`, scraper/benchmark registries, and consistency with `README.md`, `README.ja.md`, and `docs/sources.md` | Live availability, current robots.txt/ToS, and rate-limit behavior of all 28 external URLs and 5 benchmark endpoints (opt-in `--integration` tests are excluded from default offline runs) |
+| **Crawl, dedup & DB v6 storage** | Unit and offline integration tests verify fixture RSS/Atom/RDF/HTML ingestion, 5-layer dedup, anti-tag filtering, hype detection, tagging, and SQLite schema/migration with `httpx.MockTransport` and sockets blocked | Live multi-source crawl timing and upstream HTML layout changes |
+| **Public RSS / Atom & Pages** | Unit, offline integration, and CLI E2E smoke tests run `scripts/build_pages.py` and verify `feed.atom`, `feed.xml`, `tags/<tag>.xml`, `index.html`, `sources.html`, and `tags.html` (including Article 47-5 snippet-only boundary) | Live GitHub Pages deployment and GitHub Releases DB snapshot publish/restore |
+| **Local MCP server** | Unit tests and offline stdio E2E smoke tests start `python -m ai_radar` against a crawled SQLite DB and verify the 6 default tools (`search_articles`, `list_recent`, `get_article`, `list_sources`, `list_tags`, `get_untagged_articles`) and absence of `summarize_article` when `ANTHROPIC_API_KEY` is unset | Interactive client UX in Claude Desktop / Claude Code and paid Anthropic API calls via opt-in `summarize_article` |
+| **Discord webhooks (articles & benchmarks)** | **Stub-verified only**: unit tests, offline integration (`MockTransport`), and E2E smoke (`scripts/notify_discord.py` against a local loopback `fake_server`) verify category routing, score filtering, `?wait=true` `message_id` persistence, retry/429 handling, `--dry-run`, secret redaction, and notification outcomes (`unconfigured` / `empty` / `score_filtered` / `sent` / `failed` / `partial_failure` / `partial_configuration` / `dry_run`) | **Live Discord delivery to approved production channels** and real GitHub Actions secret configuration (`AI_RADAR_DISCORD_WEBHOOK_*`, `DISCORD_WEBHOOK_URL`). A green `crawl.yml` Actions run alone does not prove delivery to every destination |
+| **Discord reaction collector (Phase 4a)** | **Unit/stub-verified only**: Bot API client parsing, DB persistence (`reactions` table), and safe exit 0 when `AI_RADAR_DISCORD_BOT_TOKEN` is unset | Live Bot API authentication, channel permissions (`View Channel` / `Read Message History`), and real reaction polling |
+
+Run the offline verification suite locally:
+
+```bash
+local-ci run .
+uv run --locked pytest -m "not integration"
+```
 
 ## Development setup
 
