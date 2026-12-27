@@ -72,8 +72,44 @@ uv run pytest tests/cli/test_source_provenance_cli.py
 
 ## ソース一覧
 
-現行のソースと有効状態は [`config/sources.yaml`](../config/sources.yaml) に記載しています。
-カテゴリ別の一覧は [日本語 README](../README.ja.md) の「集約ソース」を参照してください。
+全28ソースが有効（RSS/Atom 20 + HTML scraper 8）。正本は [`config/sources.yaml`](../config/sources.yaml) であり、英日 README（[README.md](../README.md)・[README.ja.md](../README.ja.md)）と同期しています。
+旧 qa-radar 由来のソース（`playwright-releases` / `google-testing-blog` / `arxiv-cs-se` 等）は現行カタログに含みません。
+
+> [!NOTE]
+> この一覧は `config/sources.yaml` に基づく静的な設定照合結果です。全 URL の最新可用性、最新の利用規約、実 Discord 通知の到達を保証するものではありません。
+
+| slug | 名称 | カテゴリ | 取得経路 | Tier | 言語 | 有効 |
+|---|---|---|---|---|---|---|
+| `huggingface-blog` | Hugging Face Blog | `release` | `rss` | 1 | `en` | `true` |
+| `google-research-blog` | Google Research Blog | `release` | `rss` | 1 | `en` | `true` |
+| `microsoft-ai-news` | Microsoft AI News (The Official Microsoft Blog) | `release` | `rss` | 1 | `en` | `true` |
+| `arxiv-cs-lg` | arXiv cs.LG (Machine Learning) | `paper` | `rss` | 2 | `en` | `true` |
+| `tldr-ai` | TLDR AI | `newsletter` | `rss` | 3 | `en` | `true` |
+| `bens-bites` | Ben's Bites | `newsletter` | `rss` | 3 | `en` | `true` |
+| `latent-space` | Latent Space (swyx) | `newsletter` | `rss` | 3 | `en` | `true` |
+| `windsurf-blog` | Windsurf (旧 Codeium) Blog | `tool` | `rss` | 1 | `en` | `true` |
+| `replit-blog` | Replit Blog | `tool` | `rss` | 1 | `en` | `true` |
+| `midjourney-updates` | Midjourney Updates | `release` | `rss` | 1 | `en` | `true` |
+| `stockmark-blog` | Stockmark テックブログ | `jp` | `rss` | 1 | `ja` | `true` |
+| `sakana-ai` | Sakana AI Blog | `release` | `rss` | 1 | `en` | `true` |
+| `anthropic-news` | Anthropic News | `release` | `scraper` | 1 | `en` | `true` |
+| `hf-papers` | Hugging Face Papers (Daily) | `paper` | `scraper` | 1 | `en` | `true` |
+| `cursor-blog` | Cursor Blog & Changelog | `tool` | `scraper` | 1 | `en` | `true` |
+| `elyza-news` | ELYZA News | `jp` | `scraper` | 1 | `ja` | `true` |
+| `ai2-blog` | Allen AI (AI2) Blog | `paper` | `scraper` | 1 | `en` | `true` |
+| `kimi-blog` | Kimi (Moonshot AI) Blog | `release` | `scraper` | 2 | `en` | `true` |
+| `luma-news` | Luma AI News | `release` | `scraper` | 1 | `en` | `true` |
+| `bfl-news` | Black Forest Labs (FLUX) Blog | `release` | `scraper` | 1 | `en` | `true` |
+| `zenn-llm` | Zenn LLM | `jp` | `rss` | 4 | `ja` | `true` |
+| `zenn-generative-ai` | Zenn 生成AI | `jp` | `rss` | 4 | `ja` | `true` |
+| `qiita-llm` | Qiita LLM | `jp` | `rss` | 4 | `ja` | `true` |
+| `qiita-generative-ai` | Qiita 生成AI | `jp` | `rss` | 4 | `ja` | `true` |
+| `hatena-ai` | はてなブックマーク AI | `jp` | `rss` | 5 | `ja` | `true` |
+| `cognitive-revolution` | The Cognitive Revolution | `newsletter` | `rss` | 3 | `en` | `true` |
+| `meta-ai-news` | Meta AI News (Meta Newsroom) | `release` | `rss` | 1 | `en` | `true` |
+| `muse-gadget-sdk-releases` | Muse Gadget SDK Releases | `tool` | `rss` | 1 | `en` | `true` |
+
+カテゴリ別・取得経路別の概要は [英語 README](../README.md#sources-28-total-phases-0--05--5) および [日本語 README](../README.ja.md#集約ソース28-ソースphase-0--05--5) を参照してください。
 
 ## Meta AI / Muse 公式一次情報ソースの採用根拠（2026-12-13 確認）
 
