@@ -26,6 +26,7 @@ import time
 
 import httpx
 
+from ai_radar._sanitize import parse_finite_float
 from ai_radar.crawler.benchmarks import BenchmarkEntry, BenchmarkSnapshot, register
 from ai_radar.crawler.benchmarks._util import fetch_text_with_retry
 
@@ -72,9 +73,8 @@ def _parse_csv(text: str) -> list[BenchmarkEntry]:
         lc_raw = _col(row, "length_controlled_winrate")
         # LC が空欄なら旧来の win_rate にフォールバック
         score_raw = lc_raw or _col(row, "win_rate")
-        try:
-            score = float(score_raw)
-        except ValueError:
+        score = parse_finite_float(score_raw)
+        if score is None:
             continue
 
         payload: dict[str, str] = {}

@@ -16,6 +16,12 @@ from urllib.parse import quote, urlencode
 import httpx
 
 from ai_radar import __version__
+from ai_radar.crawler._http_safety import (
+    MAX_BENCHMARK_BYTES,
+    HostResolutionError,
+    UnsafeFetchError,
+    bounded_get,
+)
 
 logger = logging.getLogger("ai_radar.benchmarks")
 
@@ -72,6 +78,13 @@ def hf_resolve_url(dataset: str, *, path: str, revision: str = "main") -> str:
     return f"https://huggingface.co/datasets/{dataset}/resolve/{revision}/{path}"
 
 
+def _is_permanent_error(error: Exception) -> bool:
+    """再試行しても結果が変わらない失敗か (不正な URL・安全上の拒否)."""
+    if isinstance(error, HostResolutionError):
+        return False
+    return isinstance(error, httpx.InvalidURL | UnsafeFetchError)
+
+
 async def fetch_json_with_retry(
     url: str,
     *,
@@ -92,7 +105,7 @@ async def fetch_json_with_retry(
         headers: 追加ヘッダ. None なら DEFAULT_HEADERS のみ.
 
     Returns:
-        パース済み JSON (dict or list). 永続失敗で None.
+        パース済み JSON (dict or list). 永続失敗・安全上の拒否で None.
     """
     h = dict(DEFAULT_HEADERS)
     if headers:
@@ -104,10 +117,17 @@ async def fetch_json_with_retry(
         wait = backoff_seconds
         for attempt in range(1, max_attempts + 1):
             try:
-                resp = await used.get(url, headers=h)
-            except httpx.HTTPError as e:
+                resp = await bounded_get(
+                    used,
+                    url,
+                    headers=h,
+                    max_bytes=MAX_BENCHMARK_BYTES,
+                    total_timeout=timeout * 2,
+                    resolve_dns=own,
+                )
+            except (httpx.HTTPError, httpx.InvalidURL) as e:
                 logger.warning("fetch 失敗 attempt=%d url=%s err=%s", attempt, url, e)
-                if attempt == max_attempts:
+                if attempt == max_attempts or _is_permanent_error(e):
                     return None
                 await asyncio.sleep(wait)
                 wait *= 2
@@ -132,9 +152,7 @@ async def fetch_json_with_retry(
                 wait *= 2
                 continue
 
-            logger.warning(
-                "fetch 失敗 status=%d url=%s body=%r", resp.status_code, url, resp.text[:200]
-            )
+            logger.warning("fetch 失敗 status=%d url=%s", resp.status_code, url)
             return None
         return None
     finally:
@@ -165,10 +183,17 @@ async def fetch_text_with_retry(
         wait = backoff_seconds
         for attempt in range(1, max_attempts + 1):
             try:
-                resp = await used.get(url, headers=h)
-            except httpx.HTTPError as e:
+                resp = await bounded_get(
+                    used,
+                    url,
+                    headers=h,
+                    max_bytes=MAX_BENCHMARK_BYTES,
+                    total_timeout=timeout * 2,
+                    resolve_dns=own,
+                )
+            except (httpx.HTTPError, httpx.InvalidURL) as e:
                 logger.warning("fetch 失敗 attempt=%d url=%s err=%s", attempt, url, e)
-                if attempt == max_attempts:
+                if attempt == max_attempts or _is_permanent_error(e):
                     return None
                 await asyncio.sleep(wait)
                 wait *= 2

@@ -19,8 +19,15 @@ from collections.abc import Callable
 import httpx
 
 from ai_radar import __version__
+from ai_radar.crawler._http_safety import (
+    DEFAULT_TOTAL_TIMEOUT,
+    MAX_FEED_BYTES,
+    AsyncResolver,
+    bounded_get,
+)
 from ai_radar.crawler.fetch import FetchResult
 from ai_radar.crawler.parse import ParsedFeed, ParsedItem
+from ai_radar.sources import BlockedConfig
 
 # HTML 取得用は RSS 用とは別の UA / Accept を使う.
 # ブラウザ系 UA は一部サイト (Cloudflare 配下等) で必須.
@@ -87,6 +94,11 @@ async def fetch_html(
     last_modified: str | None = None,
     timeout: float = DEFAULT_TIMEOUT,
     client: httpx.AsyncClient | None = None,
+    max_bytes: int = MAX_FEED_BYTES,
+    blocked: BlockedConfig | None = None,
+    allow_initial_ip_literal: bool = False,
+    resolve_dns: bool | None = None,
+    resolver: AsyncResolver | None = None,
 ) -> FetchResult:
     """HTML を取得する. ふるまいは `fetch_feed` と同じ.
 
@@ -96,6 +108,8 @@ async def fetch_html(
         last_modified: 前回取得時の Last-Modified (あれば).
         timeout: HTTP タイムアウト秒.
         client: 共有 httpx.AsyncClient. None なら関数内で生成する.
+        max_bytes / blocked / allow_initial_ip_literal / resolve_dns / resolver:
+            `fetch_feed` と同じ.
 
     Returns:
         FetchResult. ネットワーク例外は `error` フィールドに格納する.
@@ -112,7 +126,17 @@ async def fetch_html(
     )
     try:
         try:
-            resp = await used_client.get(url, headers=headers)
+            resp = await bounded_get(
+                used_client,
+                url,
+                headers=headers,
+                max_bytes=max_bytes,
+                total_timeout=max(DEFAULT_TOTAL_TIMEOUT, timeout * 2),
+                blocked=blocked,
+                allow_initial_ip_literal=allow_initial_ip_literal,
+                resolve_dns=own_client if resolve_dns is None else resolve_dns,
+                resolver=resolver,
+            )
         except httpx.HTTPError as e:
             return FetchResult(
                 url=url,

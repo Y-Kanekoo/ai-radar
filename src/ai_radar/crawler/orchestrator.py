@@ -3,14 +3,16 @@
 from __future__ import annotations
 
 import asyncio
+import io
 import logging
 import sqlite3
 import time
 from dataclasses import dataclass
-from urllib.parse import urlparse
 
 import httpx
 
+from ai_radar._sanitize import safe_http_url, safe_title, strip_xml_invalid_chars
+from ai_radar.crawler._http_safety import is_blocked_url
 from ai_radar.crawler.dedup import (
     find_cluster_id,
     find_cross_source_duplicate,
@@ -29,7 +31,7 @@ from ai_radar.crawler.normalize import (
     normalize_url,
     strip_html,
 )
-from ai_radar.crawler.parse import parse_feed
+from ai_radar.crawler.parse import ParsedFeed, parse_feed
 from ai_radar.crawler.scraper import fetch_html, parse_html
 from ai_radar.crawler.store import (
     ArticleRow,
@@ -58,10 +60,7 @@ class CrawlResult:
 
 def _is_blocked(url: str, blocked: BlockedConfig) -> bool:
     """URL のホストが blocked_domains に含まれるか (サブドメイン対応)."""
-    netloc = urlparse(url).netloc.lower()
-    if not netloc:
-        return False
-    return any(netloc == d or netloc.endswith("." + d) for d in blocked.blocked_domains)
+    return is_blocked_url(url, blocked)
 
 
 async def _process_source(
@@ -71,6 +70,8 @@ async def _process_source(
     client: httpx.AsyncClient,
     robots: RobotsCache,
     tagger: TaggerConfig,
+    *,
+    resolve_dns: bool = False,
 ) -> tuple[int, dict[str, object] | None]:
     """1ソースを処理する. (追加件数, エラー情報 or None) を返す."""
     if _is_blocked(source.feed_url, blocked):
@@ -97,7 +98,14 @@ async def _process_source(
             return (0, None)
 
     # robots.txt は実際にフェッチする直前に確認する (disabled / min_intervalスキップ時には不要)
-    if not await robots.is_allowed(source.feed_url, client):
+    # IP リテラルは運用者が設定した feed_url に限って許可する. リダイレクト先では常に拒否される.
+    if not await robots.is_allowed(
+        source.feed_url,
+        client,
+        blocked=blocked,
+        allow_initial_ip_literal=True,
+        resolve_dns=resolve_dns,
+    ):
         logger.warning("%s: robots.txt Disallow", source.slug)
         return (0, {"slug": source.slug, "reason": "robots_disallow"})
 
@@ -108,6 +116,9 @@ async def _process_source(
             etag=etag,
             last_modified=last_modified,
             client=client,
+            blocked=blocked,
+            allow_initial_ip_literal=True,
+            resolve_dns=resolve_dns,
         )
     else:
         result = await fetch_feed(
@@ -115,6 +126,9 @@ async def _process_source(
             etag=etag,
             last_modified=last_modified,
             client=client,
+            blocked=blocked,
+            allow_initial_ip_literal=True,
+            resolve_dns=resolve_dns,
         )
 
     if result.error:
@@ -151,11 +165,16 @@ async def _process_source(
             {"slug": source.slug, "reason": "unexpected_status", "status": result.status_code},
         )
 
-    parsed = (
-        parse_html(result.content, source.slug)
-        if source.fetch_kind == "scraper"
-        else parse_feed(result.content)
-    )
+    try:
+        # feedparser は bytes をファイルパスとしても解釈するため、必ずストリームで渡す
+        parsed = (
+            parse_html(result.content, source.slug)
+            if source.fetch_kind == "scraper"
+            else parse_feed(io.BytesIO(result.content))
+        )
+    except Exception as exc:
+        # 不正な文字参照 (&#xD800; 等) でパーサー自体が例外を出しても他ソースへ波及させない
+        parsed = ParsedFeed(items=[], bozo=True, bozo_exception=type(exc).__name__)
     if parsed.bozo and not parsed.items:
         update_source_fetch_state(
             conn,
@@ -171,17 +190,32 @@ async def _process_source(
 
     added = 0
     items = parsed.items[: source.fetch_policy.max_items_per_fetch]
+    skipped_urls = 0
+    skipped_malformed = 0
     for item in items:
-        if not item.guid or not item.url:
+        # 制御文字を除いた後の値で空判定する (制御文字だけの guid / url を通さない)
+        guid = strip_xml_invalid_chars(item.guid)
+        raw_url = strip_xml_invalid_chars(item.url)
+        if not guid.strip() or not raw_url.strip():
             continue
-        if is_known(conn, source_id, item.guid):
+        safe_url = safe_http_url(raw_url)
+        if safe_url is None:
+            skipped_urls += 1
+            continue
+        if is_known(conn, source_id, guid):
             continue
 
-        body_plain = strip_html(item.body)
-        title_clean = item.title.strip()
-        normalized = normalize_url(item.url)
-        body_hash = compute_body_hash(item.body)
-        published_at = normalize_published(item.published_struct)
+        body = strip_xml_invalid_chars(item.body)
+        body_plain = strip_html(body)
+        title_clean = safe_title(item.title)
+        author = strip_xml_invalid_chars(item.author or "") or None
+        try:
+            normalized = normalize_url(safe_url)
+            published_at = normalize_published(item.published_struct)
+        except (ValueError, OverflowError):
+            skipped_malformed += 1
+            continue
+        body_hash = compute_body_hash(body)
 
         # ----- Phase 2: アンチタグ (採用/イベント告知/sponsored 等) は配信対象外 → skip
         if is_blocked_by_anti_tag(title_clean, body_plain, tagger):
@@ -212,13 +246,13 @@ async def _process_source(
 
         article = ArticleRow(
             source_id=source_id,
-            guid=item.guid,
+            guid=guid,
             url=normalized,
             title=title_clean,
-            snippet=make_snippet(item.body, max_chars=100),
+            snippet=make_snippet(body, max_chars=100),
             body_hash=body_hash,
             body=body_plain,
-            author=item.author,
+            author=author,
             published_at=published_at,
             tags=assign_tags(title_clean, body_plain, tagger, source_slug=source.slug),
             normalized_url=normalized,
@@ -229,6 +263,13 @@ async def _process_source(
         if insert_article(conn, article):
             added += 1
 
+    if skipped_urls or skipped_malformed:
+        logger.warning(
+            "%s: 不正な記事をスキップ (http(s) 以外の URL %d 件, 日時・URL 不正 %d 件)",
+            source.slug,
+            skipped_urls,
+            skipped_malformed,
+        )
     update_source_fetch_state(
         conn,
         source_id,
@@ -266,12 +307,16 @@ async def run_crawl(
     sem = asyncio.Semaphore(concurrency)
     robots = RobotsCache()
     tagger_config = tagger if tagger is not None else load_tagger_config()
+    # 呼び出し側の client は独自の transport を持ち得るため、事前の名前解決は自前の client に限る
+    resolve_dns = client is None
 
     async def _process_with_sem(
         s: SourceConfig, c: httpx.AsyncClient
     ) -> tuple[int, dict[str, object] | None]:
         async with sem:
-            return await _process_source(conn, s, blocked, c, robots, tagger_config)
+            return await _process_source(
+                conn, s, blocked, c, robots, tagger_config, resolve_dns=resolve_dns
+            )
 
     if client is None:
         async with httpx.AsyncClient(
@@ -289,6 +334,8 @@ async def run_crawl(
     errors: list[dict[str, object]] = []
     for source, res in zip(sources, results, strict=True):
         if isinstance(res, BaseException):
+            if not isinstance(res, Exception):
+                raise res  # キャンセルや終了要求を通常のエラーとして握りつぶさない
             errors.append({"slug": source.slug, "reason": "exception", "detail": str(res)})
             continue
         added, err = res

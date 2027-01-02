@@ -21,6 +21,7 @@ import time
 
 import httpx
 
+from ai_radar._sanitize import finite_number
 from ai_radar.crawler.benchmarks import BenchmarkEntry, BenchmarkSnapshot, register
 from ai_radar.crawler.benchmarks._util import fetch_json_with_retry, hf_rows_url
 
@@ -35,6 +36,13 @@ SLUG = "lmarena_text"
 DISPLAY_NAME = "LMArena - Text (style-controlled, overall)"
 
 
+def _valid_rank(value: object) -> int | None:
+    """1 以上の整数だけを順位として採用する (bool は int の派生型なので除く)."""
+    if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+        return value
+    return None
+
+
 def _parse_rows(rows: list[dict]) -> list[BenchmarkEntry]:
     """HF rows API の戻り値から ``BenchmarkEntry`` リストを作る.
 
@@ -43,27 +51,21 @@ def _parse_rows(rows: list[dict]) -> list[BenchmarkEntry]:
     """
     overall: list[dict] = []
     for r in rows:
-        row = r.get("row") or {}
-        if row.get("category") != TARGET_CATEGORY:
+        row = r.get("row") if isinstance(r, dict) else None
+        if not isinstance(row, dict) or row.get("category") != TARGET_CATEGORY:
             continue
         overall.append(row)
 
     # rank が無い場合があるので rating 降順でも安定にソート
     def _sort_key(d: dict) -> tuple[int, float]:
-        rank = d.get("rank")
-        rating = d.get("rating")
-        return (
-            rank if isinstance(rank, int) and rank > 0 else 10**6,
-            -float(rating) if isinstance(rating, int | float) else 0.0,
-        )
+        rating = finite_number(d.get("rating"))
+        return (_valid_rank(d.get("rank")) or 10**6, 0.0 if rating is None else -rating)
 
     overall.sort(key=_sort_key)
     entries: list[BenchmarkEntry] = []
     for i, row in enumerate(overall[:TOP_N], start=1):
-        rank_raw = row.get("rank")
-        rank = rank_raw if isinstance(rank_raw, int) and rank_raw > 0 else i
-        rating = row.get("rating")
-        score = float(rating) if isinstance(rating, int | float) else None
+        rank = _valid_rank(row.get("rank")) or i
+        score = finite_number(row.get("rating"))
 
         identifier = str(row.get("model_name") or "").strip()
         if not identifier:
@@ -75,7 +77,7 @@ def _parse_rows(rows: list[dict]) -> list[BenchmarkEntry]:
             if v is not None:
                 payload[k] = str(v)
         vote_count = row.get("vote_count")
-        if isinstance(vote_count, int):
+        if isinstance(vote_count, int) and not isinstance(vote_count, bool):
             payload["vote_count"] = str(vote_count)
 
         entries.append(

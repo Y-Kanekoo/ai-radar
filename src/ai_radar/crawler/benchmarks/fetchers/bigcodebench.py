@@ -20,6 +20,7 @@ import time
 
 import httpx
 
+from ai_radar._sanitize import finite_number
 from ai_radar.crawler.benchmarks import BenchmarkEntry, BenchmarkSnapshot, register
 from ai_radar.crawler.benchmarks._util import fetch_json_with_retry, hf_rows_url
 
@@ -35,22 +36,24 @@ DISPLAY_NAME = "BigCodeBench (Complete)"
 
 def _parse_rows(rows: list[dict]) -> list[BenchmarkEntry]:
     """rows API の戻りを BenchmarkEntry リストに変換 (complete 降順上位 N)."""
-    candidates: list[dict] = []
+    candidates: list[tuple[float, dict]] = []
     for r in rows:
-        row = r.get("row") or {}
+        row = r.get("row") if isinstance(r, dict) else None
+        if not isinstance(row, dict):
+            continue
         model = row.get("model")
-        complete = row.get("complete")
+        complete = finite_number(row.get("complete"))
         if not isinstance(model, str) or not model.strip():
             continue
-        # complete が None / NaN なら順位対象から外す
-        if not isinstance(complete, int | float):
+        # complete が数値でない / NaN / 無限大なら順位対象から外す
+        if complete is None:
             continue
-        candidates.append(row)
+        candidates.append((complete, row))
 
-    candidates.sort(key=lambda d: -float(d["complete"]))
+    candidates.sort(key=lambda c: -c[0])
 
     entries: list[BenchmarkEntry] = []
-    for i, row in enumerate(candidates[:TOP_N], start=1):
+    for i, (score, row) in enumerate(candidates[:TOP_N], start=1):
         payload: dict[str, str] = {}
         link = row.get("link")
         if isinstance(link, str):
@@ -60,15 +63,15 @@ def _parse_rows(rows: list[dict]) -> list[BenchmarkEntry]:
             if v is not None:
                 payload[k] = str(v)
         for k in ("size", "act_param", "instruct"):
-            v = row.get(k)
-            if isinstance(v, int | float):
-                payload[k] = f"{v:g}"
+            number = finite_number(row.get(k))
+            if number is not None:
+                payload[k] = f"{number:g}"
 
         entries.append(
             BenchmarkEntry(
                 rank=i,
                 identifier=str(row["model"]).strip(),
-                score=float(row["complete"]),
+                score=score,
                 payload=payload,
             )
         )
