@@ -15,26 +15,31 @@ on:
         type: boolean
         default: false
 
-permissions:
-  contents: write   # release create / delete
-  pages: write
-  id-token: write
+permissions: {}
 
+# crawl / benchmarks / collect-reactions は同じ DB snapshot を読み書きするため、まとめて直列化する.
+# 待機できるのは 1 件で、さらに重なると古い待機が取り消される (queue: max は actionlint 1.7.12 が未対応).
 concurrency:
-  group: "crawl"
+  group: "ai-radar-db-state"
   cancel-in-progress: false
 
 jobs:
   crawl-and-build:
     name: Crawl + tag + build + notify + publish
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write   # release create / delete
+      pages: read       # configure-pages が GET /pages を呼ぶ
     outputs:
       notify_outcome: ${{ steps.notify.outcome }}
       added: ${{ steps.crawl.outputs.added }}
       pages_artifact: ${{ steps.pages_uploaded.outputs.uploaded }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Verify existing uv tool cache before setup
         env:
@@ -78,15 +83,42 @@ jobs:
       - name: Restore previous DB from Releases (if exists)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
         run: |
+          set -euo pipefail
+          rc=0
           uv run --locked python scripts/publish_release.py \
             --mode download \
-            --repo "${{ github.repository }}" \
-            --download-to data/articles.db || echo "No previous release; starting fresh"
+            --repo "$GH_REPO" \
+            --download-to data/articles.db || rc=$?
+          if [ "$rc" -eq 0 ]; then
+            if [ ! -s data/articles.db ]; then
+              echo "::error::Restore reported success, but data/articles.db is missing or empty; aborting to prevent empty DB overwrite."
+              exit 1
+            fi
+            echo "Restored previous DB snapshot"
+          elif [ "$rc" -eq 2 ]; then
+            # exit 2 は「過去 release なし」以外 (lock 破損・スクリプト欠落・引数エラー) でも返るため、
+            # data-* release が 0 件だと gh で確認できた場合だけ新規 DB で続行する.
+            if ! data_release_count=$(gh release list --repo "$GH_REPO" --limit 200 --json tagName \
+              --jq '[.[] | select(.tagName | startswith("data-"))] | length'); then
+              echo "::error::Restore exited 2 and gh release list failed; aborting to prevent empty DB overwrite."
+              exit 1
+            fi
+            if [ "$data_release_count" != "0" ]; then
+              echo "::error::Restore exited 2, but data-* releases exist (count=${data_release_count:-unknown}); aborting to prevent empty DB overwrite."
+              exit 1
+            fi
+            echo "No previous data-* release confirmed; starting fresh"
+          else
+            echo "::error::Failed to restore previous DB snapshot (exit=$rc); aborting to prevent empty DB overwrite."
+            exit "$rc"
+          fi
 
       - name: Crawl + tag (自動でタグ付け)
         id: crawl
         run: |
+          set -o pipefail
           uv run --locked python scripts/run_crawl.py --concurrency 5 2>&1 | tee /tmp/crawl.log
           ADDED=$(grep -oE "追加=[0-9]+" /tmp/crawl.log | tail -1 | cut -d= -f2 || echo 0)
           echo "added=${ADDED:-0}" >> "$GITHUB_OUTPUT"
@@ -95,6 +127,7 @@ jobs:
       - name: Notify Discord (idempotent, skips if URL unset)
         id: notify
         continue-on-error: true
+        timeout-minutes: 5
         if: ${{ inputs.skip_discord != true }}
         env:
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
@@ -115,20 +148,21 @@ jobs:
       - name: Publish DB snapshot to GH Releases
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
         run: |
           uv run --locked python scripts/publish_release.py \
             --mode full \
-            --repo "${{ github.repository }}" \
+            --repo "$GH_REPO" \
             --retention-days 7
 
       - name: Configure Pages
         if: ${{ inputs.skip_deploy != true }}
-        uses: actions/configure-pages@v6
+        uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
 
       - name: Upload Pages artifact
         id: pages_artifact
         if: ${{ inputs.skip_deploy != true }}
-        uses: actions/upload-pages-artifact@v5
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           path: ./docs/_build
 
@@ -142,6 +176,7 @@ jobs:
     needs: crawl-and-build
     if: ${{ always() && needs.crawl-and-build.outputs.notify_outcome == 'failure' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     permissions: {}
     steps:
       - name: Report notification failure
@@ -154,10 +189,14 @@ jobs:
     needs: crawl-and-build
     if: ${{ inputs.skip_deploy != true }}
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - name: Deploy
         id: deployment
-        uses: actions/deploy-pages@v5
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

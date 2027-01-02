@@ -11,13 +11,16 @@ permissions:
 jobs:
   lint-and-test:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
         python-version: ["3.11", "3.12"]
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Verify existing uv tool cache before setup
         env:
@@ -62,10 +65,14 @@ jobs:
           echo "cache-key=$CACHE_KEY"
 
       - name: Set up Python ${{ matrix.python-version }}
-        run: uv python install ${{ matrix.python-version }}
+        env:
+          PYTHON_VERSION: ${{ matrix.python-version }}
+        run: uv python install "$PYTHON_VERSION"
 
       - name: Pin Python for this run
-        run: echo "${{ matrix.python-version }}" > .python-version
+        env:
+          PYTHON_VERSION: ${{ matrix.python-version }}
+        run: echo "$PYTHON_VERSION" > .python-version
 
       - name: Sync dependencies
         run: uv sync --locked --all-extras --dev
@@ -91,13 +98,16 @@ jobs:
     name: Seed isolated dependency cache (${{ matrix.python-version }})
     needs: lint-and-test
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
         python-version: ["3.11", "3.12"]
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Verify existing uv tool cache before setup
         env:
@@ -140,7 +150,9 @@ jobs:
           test ! -d .venv
 
       - name: Set up Python
-        run: uv python install ${{ matrix.python-version }}
+        env:
+          PYTHON_VERSION: ${{ matrix.python-version }}
+        run: uv python install "$PYTHON_VERSION"
 
       - name: Populate acceptance cache with locked dependencies
         run: uv sync --locked --all-extras --dev
@@ -149,13 +161,16 @@ jobs:
     name: Verify dependency cache restore (${{ matrix.python-version }})
     needs: cache-seed
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
         python-version: ["3.11", "3.12"]
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Verify existing uv tool cache before setup
         env:
@@ -198,7 +213,9 @@ jobs:
           test ! -d .venv
 
       - name: Set up Python
-        run: uv python install ${{ matrix.python-version }}
+        env:
+          PYTHON_VERSION: ${{ matrix.python-version }}
+        run: uv python install "$PYTHON_VERSION"
 
       - name: Install locked dependencies from restored cache
         run: uv sync --locked --offline --all-extras --dev

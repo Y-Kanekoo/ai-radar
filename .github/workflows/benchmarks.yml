@@ -17,21 +17,28 @@ on:
         type: boolean
         default: false
 
-permissions:
-  contents: write   # release upload
-  id-token: write
+permissions: {}
 
+# crawl / benchmarks / collect-reactions は同じ DB snapshot を読み書きするため、まとめて直列化する.
+# 待機できるのは 1 件で、さらに重なると古い待機が取り消される (queue: max は actionlint 1.7.12 が未対応).
 concurrency:
-  group: "benchmarks"
+  group: "ai-radar-db-state"
   cancel-in-progress: false
 
 jobs:
   track:
     name: Fetch + diff + notify
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write   # release upload
+    outputs:
+      notify_outcome: ${{ steps.track.outputs.notify_outcome }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Verify existing uv tool cache before setup
         env:
@@ -75,33 +82,84 @@ jobs:
       - name: Restore previous DB from Releases (if exists)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
         run: |
+          set -euo pipefail
+          rc=0
           uv run --locked python scripts/publish_release.py \
             --mode download \
-            --repo "${{ github.repository }}" \
-            --download-to data/articles.db || echo "No previous release; starting fresh"
+            --repo "$GH_REPO" \
+            --download-to data/articles.db || rc=$?
+          if [ "$rc" -eq 0 ]; then
+            if [ ! -s data/articles.db ]; then
+              echo "::error::Restore reported success, but data/articles.db is missing or empty; aborting to prevent empty DB overwrite."
+              exit 1
+            fi
+            echo "Restored previous DB snapshot"
+          elif [ "$rc" -eq 2 ]; then
+            # exit 2 は「過去 release なし」以外 (lock 破損・スクリプト欠落・引数エラー) でも返るため、
+            # data-* release が 0 件だと gh で確認できた場合だけ新規 DB で続行する.
+            if ! data_release_count=$(gh release list --repo "$GH_REPO" --limit 200 --json tagName \
+              --jq '[.[] | select(.tagName | startswith("data-"))] | length'); then
+              echo "::error::Restore exited 2 and gh release list failed; aborting to prevent empty DB overwrite."
+              exit 1
+            fi
+            if [ "$data_release_count" != "0" ]; then
+              echo "::error::Restore exited 2, but data-* releases exist (count=${data_release_count:-unknown}); aborting to prevent empty DB overwrite."
+              exit 1
+            fi
+            echo "No previous data-* release confirmed; starting fresh"
+          else
+            echo "::error::Failed to restore previous DB snapshot (exit=$rc); aborting to prevent empty DB overwrite."
+            exit "$rc"
+          fi
 
       - name: Track benchmarks + GitHub Trending
+        id: track
+        timeout-minutes: 10
         env:
           AI_RADAR_DISCORD_WEBHOOK_BENCHMARK: ${{ secrets.AI_RADAR_DISCORD_WEBHOOK_BENCHMARK }}
           AI_RADAR_DISCORD_WEBHOOK_TREND: ${{ secrets.AI_RADAR_DISCORD_WEBHOOK_TREND }}
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          INPUT_SOURCE: ${{ inputs.source }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
         run: |
-          ARGS=""
-          if [ -n "${{ inputs.source }}" ]; then
-            ARGS="--source ${{ inputs.source }}"
+          args=()
+          if [ -n "$INPUT_SOURCE" ]; then
+            args+=(--source="$INPUT_SOURCE")
           fi
-          if [ "${{ inputs.dry_run }}" = "true" ]; then
-            ARGS="$ARGS --dry-run"
+          if [ "$INPUT_DRY_RUN" = "true" ]; then
+            args+=(--dry-run)
           fi
-          uv run --locked python scripts/track_benchmarks.py $ARGS
+          rc=0
+          uv run --locked python scripts/track_benchmarks.py "${args[@]}" || rc=$?
+          # exit 2 (一部の配信失敗) でも snapshot と配信済み状態を公開し、失敗は notification-result で報告する.
+          case "$rc" in
+            0) echo "notify_outcome=success" >> "$GITHUB_OUTPUT" ;;
+            2) echo "notify_outcome=failure" >> "$GITHUB_OUTPUT" ;;
+            *) exit "$rc" ;;
+          esac
 
       - name: Publish DB snapshot to GH Releases
         if: ${{ inputs.dry_run != true }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
         run: |
           uv run --locked python scripts/publish_release.py \
             --mode full \
-            --repo "${{ github.repository }}" \
+            --repo "$GH_REPO" \
             --retention-days 7
+
+  notification-result:
+    name: Preserve Discord notification failure
+    needs: track
+    if: ${{ always() && needs.track.outputs.notify_outcome == 'failure' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Report notification failure
+        run: |
+          echo "::error::Discord notification failed; inspect the track job log. Publication runs independently."
+          exit 1
