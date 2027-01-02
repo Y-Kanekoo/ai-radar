@@ -379,3 +379,21 @@ def test_jobs_and_notification_steps_have_timeouts() -> None:
     assert notify["timeout-minutes"] == 5
     assert notify["continue-on-error"] is True
     assert _step("benchmarks.yml", id="track")["timeout-minutes"] == 10
+
+
+# --- action の固定 (W-06 / D5) ---
+
+# Dependabot の #34 / #36 と競合するため、両 PR の決着までタグ参照のまま残す.
+DEFERRED_ACTIONS = {"actions/upload-artifact", "actions/download-artifact"}
+
+
+def test_actions_are_pinned_to_commit_sha() -> None:
+    """更新 PR を妨げないよう、SHA の値ではなく「40 桁の SHA + 版のコメント」を要求する."""
+    for path in sorted((ROOT / ".github/workflows").glob("*.yml")):
+        for reference in re.findall(r"uses:\s*(.+)", path.read_text(encoding="utf-8")):
+            if reference.split("@")[0] in DEFERRED_ACTIONS:
+                continue
+            assert re.fullmatch(r"[\w./-]+@[0-9a-f]{40} # v\d+\.\d+\.\d+", reference), (
+                path.name,
+                reference,
+            )
