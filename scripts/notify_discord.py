@@ -36,10 +36,11 @@ from pathlib import Path
 import httpx
 
 from ai_radar.crawler.scoring import should_deliver
-from ai_radar.db import init_db, initialize_schema
+from ai_radar.db import init_db, open_readonly_memory_copy
 from ai_radar.publisher.discord import (
     DEFAULT_RATE_LIMIT_DELAY,
     DEFAULT_TIMEOUT,
+    RetryBudget,
     resolve_webhook,
     send_notification_with_message_id,
 )
@@ -101,6 +102,7 @@ def _dispatch_category(
     rate_delay: float,
     dry_run: bool,
     log: logging.Logger,
+    budget: RetryBudget | None = None,
 ) -> tuple[int, int, int]:
     """1 カテゴリ分の未通知記事を送信する.
 
@@ -164,6 +166,7 @@ def _dispatch_category(
             channel=channel,
             rate_delay=rate_delay,
             log=log,
+            budget=budget,
         )
     )
     log.info("%s: 送信完了 success=%d failure=%d", category, success, failure)
@@ -178,19 +181,22 @@ async def _send_per_item_and_mark(
     channel,
     rate_delay,
     log,
+    budget: RetryBudget | None = None,
 ) -> tuple[int, int]:
     """1 件ずつ送って Discord 側 message_id を回収しつつ mark する."""
+    budget = RetryBudget() if budget is None else budget
     success = 0
     failure = 0
     async with httpx.AsyncClient(timeout=DEFAULT_TIMEOUT) as client:
         for i, t in enumerate(eligible):
-            if i > 0 and rate_delay > 0:
+            if i > 0 and rate_delay > 0 and not budget.is_tripped(webhook_url):
                 await asyncio.sleep(rate_delay)
             ok, msg_id, ch_id = await send_notification_with_message_id(
                 t.item,
                 webhook_url,
                 is_hype=t.is_hype,
                 client=client,
+                budget=budget,
             )
             if ok:
                 try:
@@ -235,6 +241,8 @@ def main(argv: list[str] | None = None) -> int:
     rows: list[str] = []
     total_success = total_failure = total_skipped = configured = 0
     conn = None
+    # 429 の待機上限は全カテゴリで共有する. カテゴリごとに作ると最悪の待機時間が件数倍になる.
+    budget = RetryBudget()
     try:
         for category in KNOWN_CATEGORIES:
             webhook = resolve_webhook(category)
@@ -245,15 +253,7 @@ def main(argv: list[str] | None = None) -> int:
                 if conn is None:
                     if args.dry_run:
                         # migration を含め、実 DB には一切書き込まない.
-                        source = sqlite3.connect(
-                            args.db_path.resolve().as_uri() + "?mode=ro", uri=True
-                        )
-                        try:
-                            conn = sqlite3.connect(":memory:")
-                            source.backup(conn)
-                        finally:
-                            source.close()
-                        initialize_schema(conn)
+                        conn = open_readonly_memory_copy(args.db_path)
                     else:
                         conn = init_db(args.db_path)
                 try:
@@ -265,6 +265,7 @@ def main(argv: list[str] | None = None) -> int:
                         args.rate_delay,
                         args.dry_run,
                         log,
+                        budget,
                     )
                 except sqlite3.Error:
                     # 保存失敗も成功扱いしない. 生の例外に設定値を含めない.

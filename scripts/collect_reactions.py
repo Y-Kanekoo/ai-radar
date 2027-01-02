@@ -23,14 +23,16 @@ import argparse
 import asyncio
 import logging
 import os
+import re
 import sys
 import time
 from pathlib import Path
 
 import httpx
 
-from ai_radar.db import init_db
-from ai_radar.publisher.discord_bot import fetch_message_reactions
+from ai_radar.db import init_db, open_readonly_memory_copy
+from ai_radar.publisher.discord import RetryBudget
+from ai_radar.publisher.discord_bot import BOT_BUDGET_KEY, fetch_message_reactions
 from ai_radar.publisher.notification_state import fetch_notifications_with_message_id
 from ai_radar.publisher.reactions_store import ReactionEntry, insert_reactions
 
@@ -38,6 +40,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 BOT_TOKEN_ENV = "AI_RADAR_DISCORD_BOT_TOKEN"
 DEFAULT_DAYS = 14
 DEFAULT_DELAY = 0.3  # 連続 Bot API 呼び出し間の待機
+_SNOWFLAKE = re.compile(r"[0-9]{17,20}")  # Discord の ID 形式
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -98,8 +101,18 @@ async def _collect(
     processed = 0
     inserted = 0
     now = int(time.time())
+    budget = RetryBudget()
     async with httpx.AsyncClient(timeout=30.0) as client:
         for i, note in enumerate(notes):
+            if not (
+                _SNOWFLAKE.fullmatch(note.discord_channel_id)
+                and _SNOWFLAKE.fullmatch(note.discord_message_id)
+            ):
+                log.warning("Discord ID の形式が不正なためスキップ article_id=%d", note.article_id)
+                continue
+            if budget.is_tripped(BOT_BUDGET_KEY):
+                log.warning("レート制限により残り %d 件の取得を打ち切り", len(notes) - i)
+                break
             if i > 0 and delay > 0:
                 await asyncio.sleep(delay)
             rows = await fetch_message_reactions(
@@ -107,6 +120,7 @@ async def _collect(
                 message_id=note.discord_message_id,
                 bot_token=bot_token,
                 client=client,
+                budget=budget,
             )
             if rows is None:
                 continue
@@ -145,6 +159,9 @@ def main(argv: list[str] | None = None) -> int:
         format="%(asctime)s %(levelname)s %(message)s",
     )
     log = logging.getLogger("ai_radar.collect_reactions")
+    # HTTP のデバッグログに認証情報が混ざらないよう抑制する.
+    for name in ("httpx", "httpcore"):
+        logging.getLogger(name).setLevel(logging.CRITICAL)
 
     bot_token = os.environ.get(BOT_TOKEN_ENV, "").strip()
     if not bot_token:
@@ -158,7 +175,7 @@ def main(argv: list[str] | None = None) -> int:
         log.error("DB が存在しません: %s", args.db_path)
         return 1
 
-    conn = init_db(args.db_path)
+    conn = open_readonly_memory_copy(args.db_path) if args.dry_run else init_db(args.db_path)
     try:
         processed, inserted = asyncio.run(
             _collect(

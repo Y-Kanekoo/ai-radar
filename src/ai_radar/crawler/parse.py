@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+from typing import BinaryIO
+
 import feedparser
 from radar_core.parse import ParsedFeed as ParsedFeed
 from radar_core.parse import ParsedItem as ParsedItem
 
 
-def parse_feed(content: bytes | str) -> ParsedFeed:
+def parse_feed(content: bytes | str | BinaryIO) -> ParsedFeed:
     """Atom/RSS バイト列をパースし、エントリを抽出する.
 
     feedparser は壊れたフィードでも可能な限りパースを続ける (bozo=True).

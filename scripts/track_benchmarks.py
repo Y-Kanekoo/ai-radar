@@ -42,7 +42,7 @@ from ai_radar.crawler.benchmarks.store import (
     mark_snapshot_notified,
     save_snapshot,
 )
-from ai_radar.db import init_db
+from ai_radar.db import init_db, open_readonly_memory_copy
 from ai_radar.publisher.benchmark_discord import send_benchmark_batch
 from ai_radar.publisher.discord import resolve_webhook
 
@@ -126,6 +126,9 @@ def main(argv: list[str] | None = None) -> int:
         format="%(asctime)s %(levelname)s %(message)s",
     )
     log = logging.getLogger("ai_radar.track_benchmarks")
+    # HTTP のデバッグログにも webhook URL が含まれるため抑制する.
+    for name in ("httpx", "httpcore"):
+        logging.getLogger(name).setLevel(logging.CRITICAL)
 
     target_slugs = sorted(args.source) if args.source else sorted(registered_slugs())
     if not target_slugs:
@@ -139,9 +142,13 @@ def main(argv: list[str] | None = None) -> int:
         log.warning("snapshot がひとつも取れませんでした")
         return 0
 
-    if not args.db_path.exists():
-        log.info("DB 新規作成: %s", args.db_path)
-    conn = init_db(args.db_path)
+    if args.dry_run:
+        # migration を含め、実 DB には一切書き込まない (DB が無ければ空のまま比較する).
+        conn = open_readonly_memory_copy(args.db_path)
+    else:
+        if not args.db_path.exists():
+            log.info("DB 新規作成: %s", args.db_path)
+        conn = init_db(args.db_path)
     try:
         # Step A: 保存. 同時に diff も計算しておく.
         diffs_to_send: list[tuple[BenchmarkSnapshot, SnapshotDiff, int | None]] = []
@@ -189,10 +196,6 @@ def main(argv: list[str] | None = None) -> int:
         # 成功した item の row_id だけを mark できるようにする.
         send_items: list[tuple[BenchmarkSnapshot, SnapshotDiff, str, int | None]] = []
         for snap, dif, row_id in diffs_to_send:
-            webhook = resolve_webhook(snap.category)
-            if not webhook:
-                log.info("%s: webhook 未設定 (category=%s)、skip", snap.source_slug, snap.category)
-                continue
             if args.dry_run:
                 log.info(
                     "[DRY %s] %s 件の変化 (config=%s)",
@@ -207,6 +210,10 @@ def main(argv: list[str] | None = None) -> int:
                     ),
                     snap.category,
                 )
+                continue
+            webhook = resolve_webhook(snap.category)
+            if not webhook:
+                log.info("%s: webhook 未設定 (category=%s)、skip", snap.source_slug, snap.category)
                 continue
             send_items.append((snap, dif, webhook, row_id))
 

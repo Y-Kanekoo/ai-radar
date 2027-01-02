@@ -10,7 +10,9 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from html import escape
 from pathlib import Path
+from urllib.parse import quote
 
+from ai_radar._sanitize import is_safe_tag_filename, safe_format_date, safe_http_url, safe_title
 from ai_radar.publisher.rss import FeedItem, main_feed_url, tag_feed_url
 
 
@@ -98,9 +100,17 @@ def _render_footer() -> str:
     return _HTML_FOOTER.format(generated_at=datetime.now(tz=UTC).strftime("%Y-%m-%d %H:%M:%S UTC"))
 
 
-def _format_date(unix_seconds: int) -> str:
-    """unix秒を YYYY-MM-DD で表示."""
-    return datetime.fromtimestamp(unix_seconds, tz=UTC).strftime("%Y-%m-%d")
+def _external_link(url: str | None, label: str) -> str:
+    """外部リンクを返す. 公開できない URL (javascript: 等) はリンクにせず文字だけ出す."""
+    safe_url = safe_http_url(url)
+    if safe_url is None:
+        return f"<span>{escape(label)}</span>"
+    return f'<a href="{escape(safe_url)}" rel="external nofollow">{escape(label)}</a>'
+
+
+def _tag_href(tag: str) -> str:
+    """タグ別フィードへの相対リンク."""
+    return escape(f"tags/{quote(tag, safe='')}.xml")
 
 
 # ---------------- 個別ページ ----------------
@@ -108,13 +118,15 @@ def _format_date(unix_seconds: int) -> str:
 
 def _render_article_card(item: FeedItem) -> str:
     tags_html = " ".join(
-        f'<a class="tag" href="tags/{escape(t)}.xml">#{escape(t)}</a>' for t in item.tags
+        f'<a class="tag" href="{_tag_href(t)}">#{escape(t)}</a>'
+        for t in item.tags
+        if is_safe_tag_filename(t)
     )
     return (
         '<article class="card">'
-        f'<h2><a href="{escape(item.url)}" rel="external nofollow">{escape(item.title)}</a></h2>'
+        f"<h2>{_external_link(item.url, safe_title(item.title))}</h2>"
         f'<p class="meta">'
-        f"<time>{_format_date(item.published_at)}</time>"
+        f"<time>{safe_format_date(item.published_at)}</time>"
         f' &middot; <span class="source">{escape(item.source_name)}</span>'
         f"{' &middot; ' + escape(item.author) if item.author else ''}"
         f"</p>"
@@ -147,12 +159,8 @@ def render_sources_page(sources: list[SourceSummary]) -> str:
     )
     body += "<tbody>"
     for s in sources:
-        latest = _format_date(s.latest_published_at) if s.latest_published_at else "-"
-        site_link = (
-            f'<a href="{escape(s.site_url)}" rel="external nofollow">{escape(s.name)}</a>'
-            if s.site_url
-            else escape(s.name)
-        )
+        latest = safe_format_date(s.latest_published_at)
+        site_link = _external_link(s.site_url, s.name) if s.site_url else escape(s.name)
         body += (
             f"<tr>"
             f"<td>{site_link}</td>"
@@ -171,8 +179,10 @@ def render_tags_page(tags: list[TagSummary]) -> str:
     body += "<p>各タグをクリックすると、そのタグの Atom フィードが取得できます.</p>"
     body += '<ul class="tag-cloud">'
     for t in tags:
+        if not is_safe_tag_filename(t.tag):
+            continue
         body += (
-            f'<li><a href="tags/{escape(t.tag)}.xml">#{escape(t.tag)}</a> '
+            f'<li><a href="{_tag_href(t.tag)}">#{escape(t.tag)}</a> '
             f'<span class="count">({t.article_count})</span></li>'
         )
     body += "</ul>"

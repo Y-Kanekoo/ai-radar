@@ -14,17 +14,20 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import UTC, datetime
 
 import httpx
 
+from ai_radar._sanitize import safe_format_iso
 from ai_radar.crawler.benchmarks import BenchmarkEntry, BenchmarkSnapshot
 from ai_radar.crawler.benchmarks.diff import SnapshotDiff
 from ai_radar.publisher.discord import (
     DEFAULT_RATE_LIMIT_DELAY,
     DEFAULT_TIMEOUT,
     DISCORD_DESCRIPTION_LIMIT,
+    DISCORD_FOOTER_LIMIT,
     DISCORD_TITLE_LIMIT,
+    RetryBudget,
+    next_retry_delay,
 )
 
 logger = logging.getLogger("ai_radar.benchmark_discord")
@@ -89,13 +92,16 @@ def build_benchmark_embed(snapshot: BenchmarkSnapshot, diff: SnapshotDiff) -> di
     title = snapshot.display_name[:DISCORD_TITLE_LIMIT]
     desc = _build_description(diff)
     color = TREND_COLOR if snapshot.category == "trend" else BENCHMARK_COLOR
-    return {
+    embed: dict[str, object] = {
         "title": title,
         "description": desc or "(変化なし)",
         "color": color,
-        "footer": {"text": f"ai-radar / {snapshot.source_slug}"},
-        "timestamp": datetime.fromtimestamp(snapshot.captured_at, tz=UTC).isoformat(),
+        "footer": {"text": f"ai-radar / {snapshot.source_slug}"[:DISCORD_FOOTER_LIMIT]},
     }
+    timestamp = safe_format_iso(snapshot.captured_at)
+    if timestamp is not None:
+        embed["timestamp"] = timestamp
+    return embed
 
 
 async def send_benchmark_notification(
@@ -105,8 +111,12 @@ async def send_benchmark_notification(
     *,
     client: httpx.AsyncClient | None = None,
     timeout: float = DEFAULT_TIMEOUT,
+    max_retries: int = 1,
+    budget: RetryBudget | None = None,
 ) -> bool:
     """benchmark embed を 1 通だけ送信する.
+
+    ログには状態コードと試行回数だけを残し、webhook URL を含み得る例外や応答本文は出さない.
 
     Args:
         snapshot: 最新 snapshot.
@@ -114,28 +124,39 @@ async def send_benchmark_notification(
         webhook_url: Discord webhook URL.
         client: 共有 httpx.AsyncClient.
         timeout: HTTP タイムアウト.
+        max_retries: 429 再送回数.
+        budget: 実行全体で共有する 429 待機の上限. None ならこの送信だけの上限を使う.
 
     Returns:
         成功で True, 失敗で False.
     """
+    budget = RetryBudget() if budget is None else budget
+    if budget.is_tripped(webhook_url):
+        logger.warning("benchmark Discord 送信をスキップ (レート制限により打ち切り済み)")
+        return False
     payload = {"embeds": [build_benchmark_embed(snapshot, diff)]}
     own = client is None
     used = client if client is not None else httpx.AsyncClient(timeout=timeout)
     try:
-        try:
-            resp = await used.post(webhook_url, json=payload)
-        except httpx.HTTPError as e:
-            logger.warning("benchmark Discord 送信失敗 (network): %s", e)
-            return False
+        for attempt in range(max_retries + 1):
+            try:
+                resp = await used.post(webhook_url, json=payload)
+            except (httpx.HTTPError, httpx.InvalidURL):
+                logger.warning("benchmark Discord 送信失敗 (network attempt=%d)", attempt)
+                return False
 
-        if 200 <= resp.status_code < 300:
-            return True
-        # 429 の retry は記事と違って 1 通限りなのでスキップ
-        logger.warning(
-            "benchmark Discord 送信失敗 status=%d body=%r",
-            resp.status_code,
-            resp.text[:200],
-        )
+            if 200 <= resp.status_code < 300:
+                return True
+            if resp.status_code == 429:
+                retry_after = next_retry_delay(
+                    resp, budget, webhook_url, can_retry=attempt < max_retries
+                )
+                if retry_after is not None:
+                    logger.info("benchmark Discord rate limited, %ss 待機して再試行", retry_after)
+                    await asyncio.sleep(retry_after)
+                    continue
+            logger.warning("benchmark Discord 送信失敗 status=%d", resp.status_code)
+            return False
         return False
     finally:
         if own:
@@ -147,23 +168,25 @@ async def send_benchmark_batch(
     *,
     rate_limit_delay: float = DEFAULT_RATE_LIMIT_DELAY,
     client: httpx.AsyncClient | None = None,
+    budget: RetryBudget | None = None,
 ) -> list[bool]:
     """``(snapshot, diff, webhook_url)`` のリストを順次送信する.
 
     成否は各 item ごとに独立して返す. 失敗で後続を打ち切らないので、呼び出し側は
-    成功した item だけ ``notified=1`` 等の状態遷移を行うこと.
+    成功した item だけ ``notified=1`` 等の状態遷移を行うこと. 429 待機の上限は全 item で共有する.
 
     Returns:
         各 item の成否 (``True``=送信成功). 長さは ``items`` と同じ.
     """
+    budget = RetryBudget() if budget is None else budget
     results: list[bool] = []
     own = client is None
     used = client if client is not None else httpx.AsyncClient(timeout=DEFAULT_TIMEOUT)
     try:
         for i, (snap, dif, webhook) in enumerate(items):
-            if i > 0 and rate_limit_delay > 0:
+            if i > 0 and rate_limit_delay > 0 and not budget.is_tripped(webhook):
                 await asyncio.sleep(rate_limit_delay)
-            ok = await send_benchmark_notification(snap, dif, webhook, client=used)
+            ok = await send_benchmark_notification(snap, dif, webhook, client=used, budget=budget)
             results.append(ok)
     finally:
         if own:
