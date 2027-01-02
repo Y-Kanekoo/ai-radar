@@ -107,8 +107,8 @@ def assign_tags(
     for tag, _score in sorted_pairs:
         if tag in final:
             continue
-        rule = rule_by_tag.get(tag)
-        if rule is not None and rule.requires_co_tag:
+        tag_rule = rule_by_tag.get(tag)
+        if tag_rule is not None and tag_rule.requires_co_tag:
             secondary.append(tag)
         else:
             primary.append(tag)

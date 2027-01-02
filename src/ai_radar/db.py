@@ -12,7 +12,10 @@
 
 from __future__ import annotations
 
+import json
+import shutil
 import sqlite3
+import tempfile
 from pathlib import Path
 
 SCHEMA_VERSION = 6
@@ -172,6 +175,28 @@ CREATE INDEX IF NOT EXISTS idx_reactions_message ON reactions(discord_message_id
 CREATE INDEX IF NOT EXISTS idx_reactions_emoji ON reactions(emoji);
 """
 
+# tags_json が壊れた行 (空文字・不正な JSON・配列以外・NULL) を空配列として扱う式.
+# 文字列の LIKE 検索と違い、タグ名の % や _ がワイルドカードにならない.
+TAGS_ARRAY_SQL = (
+    "CASE WHEN json_valid(a.tags_json) AND json_type(a.tags_json) = 'array' "
+    "THEN a.tags_json ELSE '[]' END"
+)
+# プレースホルダ 1 個. 従来の LIKE と同じく ASCII の大文字小文字は区別しない.
+TAG_MATCH_SQL = (
+    f"EXISTS (SELECT 1 FROM json_each({TAGS_ARRAY_SQL}) je WHERE je.value = ? COLLATE NOCASE)"
+)
+
+
+def safe_load_tags(raw: object) -> list[str]:
+    """tags_json を文字列のリストにする. 壊れた値は空リスト."""
+    if not isinstance(raw, str):
+        return []
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        return []
+    return [tag for tag in data if isinstance(tag, str)] if isinstance(data, list) else []
+
 
 def init_db(path: Path) -> sqlite3.Connection:
     """DBファイルを開きスキーマを冪等に適用する.
@@ -194,13 +219,59 @@ def init_db(path: Path) -> sqlite3.Connection:
     return conn
 
 
+def open_readonly_memory_copy(path: Path) -> sqlite3.Connection:
+    """dry-run 用に DB のメモリコピーを開く. 元の DB とその周辺ファイルには一切触れない.
+
+    WAL モードの DB は読み取り専用で開いても ``-wal`` / ``-shm`` が作られることがあるため、
+    未チェックポイントの WAL ごと一時ディレクトリへ複製し、そこから読み込む.
+    DB が存在しない場合は空の DB を返す (ファイルは作らない).
+
+    Raises:
+        sqlite3.Error: 複製できない、または SQLite の DB として読めない場合.
+    """
+    conn = sqlite3.connect(":memory:")
+    try:
+        if path.exists():
+            with tempfile.TemporaryDirectory(prefix="ai-radar-dry-run-") as tmp:
+                copied = Path(tmp) / "copy.db"
+                try:
+                    shutil.copyfile(path, copied)
+                    for suffix in ("-wal", "-shm"):
+                        sidecar = Path(f"{path}{suffix}")
+                        if sidecar.exists():
+                            shutil.copyfile(sidecar, f"{copied}{suffix}")
+                except OSError as exc:
+                    raise sqlite3.OperationalError("DB を複製できません") from exc
+                source = sqlite3.connect(copied)
+                try:
+                    source.backup(conn)
+                finally:
+                    source.close()
+        initialize_schema(conn)
+    except Exception:
+        conn.close()
+        raise
+    return conn
+
+
 def initialize_schema(conn: sqlite3.Connection) -> None:
     """開いた接続へ共通のスキーマ初期化・migration を適用する.
 
     ファイル DB と dry-run のメモリコピーで同じ互換性を保つ.
     接続の close は呼び出し側が担当する.
+
+    Raises:
+        RuntimeError: コードより新しいスキーマの DB だった場合. DB は変更しない.
     """
     conn.row_factory = sqlite3.Row
+
+    # 新しいコードが作った DB を書き換えないよう、どの DDL よりも先にバージョンを確認する
+    version = _stored_schema_version(conn)
+    if version is not None and version > SCHEMA_VERSION:
+        raise RuntimeError(
+            f"スキーマバージョン不一致: DB={version} > コード={SCHEMA_VERSION}. "
+            "より新しいコードでDBが作られている可能性があります."
+        )
 
     # 既存 articles に v3 カラムが無い場合は、_SCHEMA_SQL の CREATE INDEX が落ちる前に
     # ALTER TABLE で列追加しておく (新規 DB ではテーブル自体が無いので skip).
@@ -208,19 +279,26 @@ def initialize_schema(conn: sqlite3.Connection) -> None:
 
     conn.executescript(_SCHEMA_SQL)
 
-    row = conn.execute("SELECT version FROM schema_version").fetchone()
-    if row is None:
+    if version is None:
         conn.execute("INSERT INTO schema_version(version) VALUES (?)", (SCHEMA_VERSION,))
         conn.commit()
-    elif row["version"] < SCHEMA_VERSION:
-        _migrate(conn, from_version=row["version"])
-        conn.execute("UPDATE schema_version SET version = ?", (SCHEMA_VERSION,))
-        conn.commit()
-    elif row["version"] > SCHEMA_VERSION:
-        raise RuntimeError(
-            f"スキーマバージョン不一致: DB={row['version']} > コード={SCHEMA_VERSION}. "
-            "より新しいコードでDBが作られている可能性があります."
+    elif version < SCHEMA_VERSION:
+        _migrate(conn, from_version=version)
+        conn.execute(
+            "UPDATE schema_version SET version = ? WHERE version = ?", (SCHEMA_VERSION, version)
         )
+        conn.commit()
+
+
+def _stored_schema_version(conn: sqlite3.Connection) -> int | None:
+    """記録済みの最大バージョンを返す. 新規 DB なら ``None``. DB は変更しない."""
+    table = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_version'"
+    ).fetchone()
+    if table is None:
+        return None
+    version: int | None = conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0]
+    return version
 
 
 def _premigrate_columns_if_needed(conn: sqlite3.Connection) -> None:

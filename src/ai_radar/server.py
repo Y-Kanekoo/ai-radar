@@ -114,8 +114,9 @@ def search_articles(
     Args:
         query: 検索キーワード. スペース区切りで複数語を AND 検索.
         tags: タグでフィルタ. 例: ["e2e", "ai-testing"].
-        date_from: ISO8601 文字列で from 日時 (例 "2024-01-15").
-        date_to: ISO8601 文字列で to 日時.
+        date_from: ISO8601 文字列で from 日時 (例 "2024-01-15"). タイムゾーン省略時は UTC.
+        date_to: ISO8601 文字列で to 日時 (指定時刻を含む). タイムゾーン省略時は UTC.
+            日付だけを指定した場合はその日の 23:59:59 UTC まで含む.
         limit: 返却件数 (1〜100, 既定 20).
         offset: ページング用オフセット.
 

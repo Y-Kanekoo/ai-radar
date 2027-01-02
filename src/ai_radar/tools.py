@@ -7,16 +7,19 @@ MCP プロトコルに依存しない純粋関数として実装する. server.p
 - 47条の5境界: `_row_to_card` は body 列を含めない. get_article で
   `include_body=True` のみ body を含める.
 - BM25 重み: title=5.0, body=1.0, tags=2.0 (タイトル/タグマッチを優先)
-- date_from/date_to は ISO8601 文字列 (例: "2024-01-15", "2024-01-15T00:00:00Z")
+- date_from/date_to は ISO8601 文字列 (例: "2024-01-15", "2024-01-15T00:00:00Z").
+  タイムゾーンの無い値は UTC とみなし、日付だけの date_to はその日の終わりまで含む
 - snippet ハイライト機能は将来追加 (現状は格納済みの snippet をそのまま返す)
 """
 
 from __future__ import annotations
 
-import json
 import sqlite3
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any
+
+from ai_radar._sanitize import safe_format_iso
+from ai_radar.db import TAG_MATCH_SQL, TAGS_ARRAY_SQL, safe_load_tags
 
 # 検索 BM25 重み
 BM25_WEIGHT_TITLE = 5.0
@@ -37,16 +40,34 @@ def _fts5_safe_query(query: str) -> str:
     return " ".join('"' + t.replace('"', '""') + '"' for t in terms)
 
 
-def _iso_to_unix(iso: str) -> int:
-    """ISO8601 文字列を unix 秒へ変換. Z 表記もサポート."""
-    if iso.endswith("Z"):
-        iso = iso[:-1] + "+00:00"
-    return int(datetime.fromisoformat(iso).timestamp())
+def _is_date_only(value: str) -> bool:
+    """時刻を含まない日付だけの ISO8601 文字列か ("2024-01-15" / "20240115")."""
+    try:
+        date.fromisoformat(value.strip())
+    except ValueError:
+        return False
+    return True
 
 
-def _unix_to_iso(unix_seconds: int) -> str:
-    """unix 秒を ISO8601 (UTC) 文字列に変換."""
-    return datetime.fromtimestamp(unix_seconds, tz=UTC).isoformat()
+def _iso_to_unix(iso: str, *, end_of_day: bool = False) -> int:
+    """ISO8601 文字列を unix 秒へ変換. Z 表記もサポート.
+
+    タイムゾーンの無い値は実行環境に依存しないよう UTC とみなす.
+    ``end_of_day=True`` のとき、日付だけの値はその日の 23:59:59 にする.
+    """
+    value = iso.strip()
+    if value.endswith(("Z", "z")):
+        value = value[:-1] + "+00:00"
+    parsed = datetime.fromisoformat(value)
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=UTC)
+    unix = int(parsed.timestamp())
+    return unix + 86399 if end_of_day and _is_date_only(iso) else unix
+
+
+def _unix_to_iso(unix_seconds: int) -> str | None:
+    """unix 秒を ISO8601 (UTC) 文字列に変換. 表現できない値は None."""
+    return safe_format_iso(unix_seconds)
 
 
 def _row_to_card(row: sqlite3.Row) -> dict[str, Any]:
@@ -59,7 +80,7 @@ def _row_to_card(row: sqlite3.Row) -> dict[str, Any]:
         "author": row["author"],
         "published_at": _unix_to_iso(int(row["published_at"])),
         "source_name": row["source_name"],
-        "tags": json.loads(row["tags_json"]) or [],
+        "tags": safe_load_tags(row["tags_json"]),
     }
 
 
@@ -90,10 +111,10 @@ def search_articles_impl(
         params.append(_iso_to_unix(date_from))
     if date_to:
         where.append("a.published_at <= ?")
-        params.append(_iso_to_unix(date_to))
+        params.append(_iso_to_unix(date_to, end_of_day=True))
     if tags:
-        where.append("(" + " AND ".join(["a.tags_json LIKE ?"] * len(tags)) + ")")
-        params.extend([f'%"{t}"%' for t in tags])
+        where.append("(" + " AND ".join([TAG_MATCH_SQL] * len(tags)) + ")")
+        params.extend(tags)
 
     where_clause = " AND ".join(where)
     sql = f"""
@@ -141,8 +162,8 @@ def list_recent_impl(
         where.append("s.slug = ?")
         params.append(source)
     if tag:
-        where.append("a.tags_json LIKE ?")
-        params.append(f'%"{tag}"%')
+        where.append(TAG_MATCH_SQL)
+        params.append(tag)
 
     where_clause = " AND ".join(where)
     sql = f"""
@@ -218,7 +239,7 @@ def list_sources_impl(conn: sqlite3.Connection) -> list[dict[str, Any]]:
             "category": r["category"],
             "enabled": bool(r["enabled"]),
             "article_count": int(r["article_count"]),
-            "latest_at": _unix_to_iso(int(r["latest_at"])) if r["latest_at"] else None,
+            "latest_at": _unix_to_iso(int(r["latest_at"])) if r["latest_at"] is not None else None,
         }
         for r in rows
     ]
@@ -242,9 +263,10 @@ def list_tags_impl(
     if not 1 <= limit <= 500:
         raise ValueError("limit は 1〜500 の範囲で指定してください")
 
-    sql = """
+    sql = f"""
         SELECT je.value AS tag, COUNT(*) AS cnt
-        FROM articles a, json_each(a.tags_json) je
+        FROM articles a, json_each({TAGS_ARRAY_SQL}) je
+        WHERE je.type = 'text'
         GROUP BY tag
         HAVING cnt >= ?
         ORDER BY cnt DESC, tag

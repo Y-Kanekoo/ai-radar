@@ -6,9 +6,9 @@ publisher/rss.py と pages.py の両方から呼ばれる. SQL を一箇所に�
 
 from __future__ import annotations
 
-import json
 import sqlite3
 
+from ai_radar.db import TAG_MATCH_SQL, TAGS_ARRAY_SQL, safe_load_tags
 from ai_radar.publisher.pages import SourceSummary, TagSummary
 from ai_radar.publisher.rss import FeedItem
 
@@ -24,16 +24,16 @@ def fetch_recent_articles(
     body 列は **絶対にロードしない** (公開境界).
     """
     if tag:
-        sql = """
+        sql = f"""
             SELECT
                 a.url, a.title, a.snippet, a.author, a.published_at, a.tags_json,
                 s.name AS source_name
             FROM articles a JOIN sources s ON a.source_id = s.id
-            WHERE a.tags_json LIKE ?
+            WHERE {TAG_MATCH_SQL}
             ORDER BY a.published_at DESC
             LIMIT ?
         """
-        rows = conn.execute(sql, [f'%"{tag}"%', limit]).fetchall()
+        rows = conn.execute(sql, [tag, limit]).fetchall()
     else:
         sql = """
             SELECT
@@ -47,7 +47,7 @@ def fetch_recent_articles(
 
     items: list[FeedItem] = []
     for r in rows:
-        tags = tuple(json.loads(r["tags_json"]) or [])
+        tags = tuple(safe_load_tags(r["tags_json"]))
         items.append(
             FeedItem(
                 id=r["url"],
@@ -93,9 +93,10 @@ def fetch_tag_summaries(conn: sqlite3.Connection, *, min_count: int = 1) -> list
 
     tags_json は JSON 配列. SQLite の json_each で展開する.
     """
-    sql = """
+    sql = f"""
         SELECT je.value AS tag, COUNT(*) AS cnt
-        FROM articles a, json_each(a.tags_json) je
+        FROM articles a, json_each({TAGS_ARRAY_SQL}) je
+        WHERE je.type = 'text'
         GROUP BY tag
         HAVING cnt >= ?
         ORDER BY cnt DESC, tag
