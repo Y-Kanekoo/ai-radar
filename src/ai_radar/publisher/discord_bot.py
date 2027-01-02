@@ -20,11 +20,13 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from dataclasses import dataclass
 
 import httpx
 
 from ai_radar import __version__
+from ai_radar.publisher.discord import RetryBudget, next_retry_delay
 
 logger = logging.getLogger("ai_radar.discord_bot")
 
@@ -32,6 +34,11 @@ API_BASE = "https://discord.com/api/v10"
 USER_AGENT = f"DiscordBot (https://github.com/Y-Kanekoo/ai-radar, {__version__})"
 DEFAULT_TIMEOUT = 15.0
 MAX_RETRIES_429 = 3
+# Bot API は宛先が 1 つなので、打ち切り状態も 1 つのキーで管理する
+BOT_BUDGET_KEY = "discord-bot-api"
+
+# URL のパスに埋め込むため、区切り文字・空白・改行を含む ID は受け付けない
+_ID_PATTERN = re.compile(r"[A-Za-z0-9_-]{1,64}")
 
 
 @dataclass(frozen=True)
@@ -77,7 +84,7 @@ def _parse_reactions(message_body: dict) -> list[ReactionRow]:
         if emoji is None:
             continue
         count = r.get("count")
-        if not isinstance(count, int) or count < 0:
+        if not isinstance(count, int) or isinstance(count, bool) or count < 0:
             continue
         rows.append(ReactionRow(emoji=emoji, user_count=count))
     return rows
@@ -90,6 +97,7 @@ async def fetch_message_reactions(
     *,
     client: httpx.AsyncClient | None = None,
     timeout: float = DEFAULT_TIMEOUT,
+    budget: RetryBudget | None = None,
 ) -> list[ReactionRow] | None:
     """1 メッセージのリアクション一覧を取得する.
 
@@ -99,11 +107,20 @@ async def fetch_message_reactions(
         bot_token: Bot トークン (``AI_RADAR_DISCORD_BOT_TOKEN``).
         client: 共有 httpx.AsyncClient. None なら関数内で生成.
         timeout: HTTP タイムアウト.
+        budget: 実行全体で共有する 429 待機の上限. None ならこの取得だけの上限を使う.
 
     Returns:
-        ``ReactionRow`` のリスト. メッセージ削除済み (404) や権限不足 (403) なら
+        ``ReactionRow`` のリスト. メッセージ削除済み (404) や権限不足 (403)、不正な ID なら
         ``None``. 一時エラー (5xx) は max_retries で吸収.
     """
+    if not (_ID_PATTERN.fullmatch(channel_id) and _ID_PATTERN.fullmatch(message_id)):
+        # 別のエンドポイントへ Bot token を送らないよう、通信する前に拒否する
+        logger.warning("Bot API 取得を拒否 (channel_id または message_id の形式が不正)")
+        return None
+    budget = RetryBudget() if budget is None else budget
+    if budget.is_tripped(BOT_BUDGET_KEY):
+        logger.warning("Bot API 取得をスキップ (レート制限により打ち切り済み) msg=%s", message_id)
+        return None
     url = f"{API_BASE}/channels/{channel_id}/messages/{message_id}"
     headers = {
         "Authorization": f"Bot {bot_token}",
@@ -117,9 +134,12 @@ async def fetch_message_reactions(
         for attempt in range(MAX_RETRIES_429 + 1):
             try:
                 resp = await used.get(url, headers=headers)
-            except httpx.HTTPError as e:
+            except (httpx.HTTPError, httpx.InvalidURL):
                 logger.warning(
-                    "Bot API 取得失敗 (network) channel=%s msg=%s err=%s", channel_id, message_id, e
+                    "Bot API 取得失敗 (network attempt=%d) channel=%s msg=%s",
+                    attempt,
+                    channel_id,
+                    message_id,
                 )
                 return None
 
@@ -138,15 +158,18 @@ async def fetch_message_reactions(
                 logger.warning("Bot API 403 (権限不足?) msg=%s", message_id)
                 return None
 
-            if resp.status_code == 429 and attempt < MAX_RETRIES_429:
-                retry_after = _parse_retry_after(resp)
-                logger.info(
-                    "Bot API rate limited, %.2fs 待機して再試行 msg=%s",
-                    retry_after,
-                    message_id,
+            if resp.status_code == 429:
+                retry_after = next_retry_delay(
+                    resp, budget, BOT_BUDGET_KEY, can_retry=attempt < MAX_RETRIES_429
                 )
-                await asyncio.sleep(retry_after)
-                continue
+                if retry_after is not None:
+                    logger.info(
+                        "Bot API rate limited, %.2fs 待機して再試行 msg=%s",
+                        retry_after,
+                        message_id,
+                    )
+                    await asyncio.sleep(retry_after)
+                    continue
 
             if 500 <= resp.status_code < 600 and attempt < MAX_RETRIES_429:
                 # 一時的なサーバエラーは backoff で retry
@@ -160,29 +183,9 @@ async def fetch_message_reactions(
                 await asyncio.sleep(wait)
                 continue
 
-            logger.warning(
-                "Bot API 失敗 status=%d msg=%s body=%r",
-                resp.status_code,
-                message_id,
-                resp.text[:200],
-            )
+            logger.warning("Bot API 失敗 status=%d msg=%s", resp.status_code, message_id)
             return None
         return None
     finally:
         if own:
             await used.aclose()
-
-
-def _parse_retry_after(resp: httpx.Response) -> float:
-    """Retry-After ヘッダ or JSON body の retry_after を秒で返す."""
-    header = resp.headers.get("retry-after")
-    if header is not None:
-        try:
-            return max(0.5, float(header))
-        except ValueError:
-            pass
-    try:
-        body = resp.json()
-        return max(0.5, float(body.get("retry_after", 1.0)))
-    except (ValueError, TypeError, KeyError):
-        return 1.0
